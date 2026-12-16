@@ -56,6 +56,9 @@ test('drag between columns, edit the date inline and check the result in the lis
   await page.mouse.up()
   const column = page.getByRole('region', { name: 'In progress' })
   await expect(column.getByText(first)).toBeVisible()
+  // dnd-kit swallows every click for 50 ms after a drop (meant for the browser's own click at the end of the drag),
+  // which a test can beat but a person can't. Run the page's clock past it before clicking the card again.
+  await page.clock.runFor(100)
   const card = column.getByRole('article').filter({ hasText: first })
   await card.getByRole('button', { name: /Planned/ }).click()
   await page.getByRole('button', { name: 'Deadline', exact: true }).click()
