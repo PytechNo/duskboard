@@ -6,27 +6,28 @@
 // from the desktop app's Settings.
 // The database is DUSKBOARD_DB (data/duskboard.db); daily backups go in a backups folder beside it.
 import http from 'node:http'
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyAgent, applyDiff, blankPlan, dayKey, offset, parsePlan } from '../src/model.ts'
-import { openBoard } from './db.js'
+import { applyAgent, applyDiff, blankPlan, dayKey, parsePlan } from '../src/model.ts'
+import { authentication, fail, hashPassword, secret, sha } from './auth.js'
+import { openWorkspace } from './workspace.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const file = process.env.DUSKBOARD_DB || path.join(here, '../data/duskboard.db')
-const board = openBoard(file)
-const { db } = board
-
-const sha = text => createHash('sha256').update(text).digest('hex')
-const secret = () => randomBytes(32).toString('base64url')
-const hashPassword = (password, salt = randomBytes(16).toString('hex')) => salt + ':' + scryptSync(password, salt, 64).toString('hex')
-function checkPassword(password, stored) {
-  const [salt, hash] = stored.split(':')
-  return timingSafeEqual(Buffer.from(hash, 'hex'), scryptSync(password, salt, 64))
-}
-
+// A mounted config survives updates on hosts that recreate the container on every deploy.
+const configFile = path.join(path.dirname(file), 'hosted.json')
+const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
+const env = { ...config, ...process.env }
+const folder = env.DUSKBOARD_WORKSPACES
+if (!folder && existsSync(path.join(path.dirname(file), 'accounts.db')) && existsSync(configFile))
+  throw new Error('Hosted configuration is missing DUSKBOARD_WORKSPACES.')
 const [command, name, profile] = process.argv.slice(2)
+if (command && folder) throw new Error('Use email sign-in and Settings for hosted accounts.')
+const local = !folder && openWorkspace(file)
+const hosted = folder && (await import('./hosted.js')).openHosted(path.resolve(folder), file, { env })
+const db = hosted ? hosted.db : local.board.db
+
 if (command === 'add-user' && name) {
   const password = secret()
   db.prepare('INSERT INTO users (name, hash) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET hash = excluded.hash')
@@ -50,118 +51,33 @@ if (command === 'add-user' && name) {
   console.error('Usage: node server/index.js [add-user <name> | add-token <name> [profile]]')
   process.exitCode = 1
 }
-if (command) board.close()
+if (command) local.close()
 else serve()
 
-function serve() {
-  const site = path.join(here, '../site/index.html')
-  // The page as built, and a short id for that build. Each open window compares its own with the one its live updates
-  // bring, and loads a new page after a deploy. Both come from the file as it is now, so they always agree.
-  const page = () => { const html = readFileSync(site, 'utf8'); return { html, build: sha(html).slice(0, 16) } }
-  const sessionDays = 90
-  const failures = new Map()
-  const dummy = hashPassword(secret())
-  const streams = new Map()
-  const current = () => board.load() ?? blankPlan
-  // The first account is made on the sign-in page, with a code only the server's log shows, so whoever finds the
-  // address first can't take the board.
-  const noAccounts = () => !db.prepare('SELECT 1 FROM users').get()
-  const setupCode = secret()
-  if (noAccounts()) console.log(`No account yet. To create the first one, open the board and enter this setup code: ${setupCode}`)
-
-  // Who is asking: an MCP token, or the session cookie set at login.
-  function who(req) {
-    const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1]
-    if (bearer) {
-      const token = db.prepare('SELECT user, profile FROM tokens WHERE id = ?').get(sha(bearer))
-      return token && { user: token.user, profile: token.profile ?? undefined }
-    }
-    const cookie = req.headers.cookie?.match(/(?:^|;\s*)duskboard=([^;]+)/)?.[1]
-    const session = cookie && db.prepare('SELECT user FROM sessions WHERE id = ? AND created > ?')
-      .get(sha(cookie), Date.now() - sessionDays * 864e5)
-    return session && { user: session.user, session: sha(cookie) }
+async function read(req, raw) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw fail(415, 'Send JSON.')
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 5e6) throw fail(413, 'Too large.')
+    chunks.push(chunk)
   }
+  const bytes = Buffer.concat(chunks)
+  if (raw) return bytes
+  try {
+    const body = JSON.parse(bytes.toString('utf8'))
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body
+  } catch { /* malformed JSON */ }
+  throw fail(400, 'Send JSON.')
+}
 
-  // Failed logins are limited per account name: behind two proxies, the visitor's address can't be trusted.
-  function login({ name, password }) {
-    if (typeof name !== 'string' || typeof password !== 'string') return { status: 400 }
-    const now = Date.now()
-    const recent = (failures.get(name) ?? []).filter(t => t > now - 15 * 60e3)
-    if (recent.length >= 5) return { status: 429 }
-    const user = db.prepare('SELECT id, hash FROM users WHERE name = ?').get(name)
-    // Unknown names take as long to refuse as wrong passwords.
-    if (!checkPassword(password, user?.hash ?? dummy) || !user) {
-      if (failures.size > 1000) for (const [key, times] of failures) if (times.at(-1) < now - 15 * 60e3) failures.delete(key)
-      failures.set(name, [...recent, now])
-      return { status: 401 }
-    }
-    failures.delete(name)
-    const token = secret()
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha(token), user.id, now)
-    return { status: 204, cookie: `duskboard=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${sessionDays * 86400}` }
-  }
-
-  const fail = (status, message) => Object.assign(new Error(message), { status })
-  function read(req) {
-    // The JSON type also keeps other sites from posting here: browsers only send it cross-site after asking.
-    if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415, 'Send JSON.')
-    return new Promise((resolve, reject) => {
-      let text = ''
-      req.setEncoding('utf8')
-      req.on('data', chunk => {
-        text += chunk
-        if (text.length > 5e6) { reject(fail(413, 'Too large.')); req.destroy() }
-      })
-      req.on('end', () => { try { resolve(JSON.parse(text)) } catch { reject(fail(400, 'Send JSON.')) } })
-      req.on('error', reject)
-    })
-  }
-
-  // Every open window gets the board after each change, whoever made it, with each repo's changes not in its files yet.
-  function broadcast(event) {
-    const data = JSON.stringify({ ...event, drift: board.drift() })
-    for (const res of streams.keys()) res.write(`data: ${data}\n\n`)
-  }
-  // Heartbeats keep proxies from closing idle streams, and end those whose session is gone.
-  setInterval(() => {
-    for (const [res, req] of streams) if (who(req)) res.write(': ping\n\n'); else res.end()
-  }, 30e3).unref()
-
-  const routes = {
-    'GET /up': () => ({ value: { version: board.version() } }),
-    'POST /api/login': async req => login(await read(req)),
-    'POST /api/logout': (_req, user) => {
-      if (user.session) db.prepare('DELETE FROM sessions WHERE id = ?').run(user.session)
-      return { status: 204, cookie: 'duskboard=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0' }
-    },
-    'POST /api/setup': async req => {
-      const { name, password, code } = await read(req)
-      if (typeof code !== 'string' || !timingSafeEqual(Buffer.from(sha(code)), Buffer.from(sha(setupCode)))) throw fail(403, 'Wrong setup code.')
-      if (typeof name !== 'string' || !name.trim() || name.length > 60 || typeof password !== 'string' || password.length < 12)
-        throw fail(400, 'Choose a name, and a password of at least 12 characters.')
-      if (!noAccounts()) throw fail(409, 'There is an account already.')
-      db.prepare('INSERT INTO users (name, hash) VALUES (?, ?)').run(name.trim(), hashPassword(password))
-      return login({ name: name.trim(), password })
-    },
-    // A token for the MCP server on the computer asking (the desktop app saves it there). Only a signed-in person.
-    'POST /api/token': async (req, user) => {
-      await read(req)
-      if (!user.session) throw fail(403, 'Sign in on the board first.')
-      const token = secret()
-      db.prepare('INSERT INTO tokens VALUES (?, ?, ?)').run(sha(token), user.user, null)
-      return { value: { token } }
-    },
-    'GET /api/plan': () => ({ value: { plan: current(), version: board.version(), drift: board.drift() } }),
-    'GET /api/events': (req, _user, res) => {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
-      const build = existsSync(site) ? page().build : undefined
-      res.write(`data: ${JSON.stringify({ plan: current(), version: board.version(), drift: board.drift(), build })}\n\n`)
-      streams.set(res, req)
-      req.on('close', () => streams.delete(res))
-    },
+function boardRoutes({ board, snapshot, broadcast }) {
+  return {
+    'GET /api/plan': (_body, user) => ({ value: { ...snapshot(), ...(hosted && user.session && { hosted: hosted.summary(user) }) } }),
     // A diff from planDiff, merged into the stored board. Anything that would break the board is refused.
-    'POST /api/changes': async req => {
-      const diff = await read(req)
+    'POST /api/changes': body => {
+      const diff = body
       const saved = board.update(before => {
         try { return parsePlan(JSON.stringify(applyDiff(before ?? blankPlan, diff))) }
         catch { throw fail(400, 'That change would leave the board invalid.') }
@@ -169,8 +85,8 @@ function serve() {
       broadcast(saved)
       return { value: saved }
     },
-    'POST /api/planning-edits': async (req, user) => {
-      const { version, file, edits } = await read(req)
+    'POST /api/planning-edits': (body, user) => {
+      const { version, file, edits } = body
       if (!Number.isInteger(version) || !['TODO.md', 'PLAN.md'].includes(file) || !Array.isArray(edits) || !edits.length)
         throw fail(400, 'Send a board version, planning filename and edits.')
       const saved = board.update(before => {
@@ -185,8 +101,8 @@ function serve() {
       return { value: { ...saved, changes: board.repoChanges() } }
     },
     // The MCP tools (electron/mcp.js). Errors go back as { error } for the AI to read.
-    'POST /agent': async (req, user) => {
-      const { tool, args = {} } = await read(req)
+    'POST /agent': (body, user) => {
+      const { tool, args = {} } = body
       if (tool === 'repo_changes') return { value: { value: { changes: board.repoChanges(args.repo) } } }
       if (tool === 'mark_synced') {
         const synced = board.markSynced(Array.isArray(args.ids) ? args.ids : [])
@@ -211,12 +127,25 @@ function serve() {
       } catch (error) { return { value: { error: error.message } } }
     },
   }
+}
+
+function serve() {
+  const site = path.join(here, '../site/index.html')
+  // The page as built, and a short id for that build. Each open window compares its own with the one its live updates
+  // bring, and loads a new page after a deploy. Both come from the file as it is now, so they always agree.
+  const page = () => { const html = readFileSync(site, 'utf8'); return { html, build: sha(html).slice(0, 16) } }
+  const auth = hosted ? hosted.auth : authentication(db)
+  const publicRoutes = hosted ? hosted.publicRoutes : {
+    'POST /api/login': body => auth.login(body),
+    'POST /api/setup': body => auth.setup(body),
+  }
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('x-content-type-options', 'nosniff')
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('referrer-policy', 'no-referrer')
-    const url = new URL(req.url, 'http://host')
+    let url
+    try { url = new URL(req.url, 'http://host') } catch { return res.writeHead(400).end() }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       // The public build: the board itself only comes from the API, after login.
       if (!existsSync(site)) return res.writeHead(404).end('Build the app first: npx vite build')
@@ -225,39 +154,66 @@ function serve() {
       return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' })
         .end(html.replace('<head>', `<head><meta name="duskboard-server"><meta name="duskboard-build" content="${build}">`))
     }
-    const route = routes[`${req.method} ${url.pathname}`]
+    const key = req.method + ' ' + url.pathname
     const json = (status, value) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       .end(value === undefined ? undefined : JSON.stringify(value))
-    if (!route) return json(404, { error: 'Not found.' })
     try {
-      const user = who(req)
-      if (!user && !['/up', '/api/login', '/api/setup'].includes(url.pathname))
-        return json(401, { error: 'Sign in first.', ...(noAccounts() && { setup: true }) })
-      const out = await route(req, user, res)
-      if (!out) return
+      if (key === 'GET /up') {
+        const user = hosted && auth.who(req)
+        return json(200, hosted ? user ? { version: hosted.pool.get(user.workspace.id).board.version(), workspace: user.workspace.id }
+          // Older desktop clients poll without a cookie. Give them a retry interval without disclosing any board version.
+          : { hosted: true, version: Math.floor(Date.now() / 30000) } : { version: local.board.version() })
+      }
+      // Resolve the session after the body has arrived, never retain a workspace across an await.
+      const body = req.method === 'POST' ? await read(req, key === 'POST /api/stripe') : {}
+      let out
+      if (publicRoutes[key]) out = await publicRoutes[key](body, req)
+      else {
+        const user = auth.who(req)
+        if (!user) return json(401, { error: 'Sign in first.', ...(hosted && { hosted: true, emailEnabled: hosted.emailEnabled }), ...(auth.noAccounts() && { setup: true }) })
+        const expected = req.headers['x-duskboard-workspace'] ?? url.searchParams.get('workspace')
+        if (hosted && expected && expected !== user.workspace.id) throw fail(409, 'Workspace changed. Reload the board.')
+        if (key === 'POST /api/logout') out = auth.logout(user)
+        else if (key === 'POST /api/token') out = auth.issueToken(user)
+        else if (hosted && hosted.privateRoutes[key]) {
+          if (!user.session) throw fail(403, 'Sign in on the board first.')
+          out = await hosted.privateRoutes[key](body, user)
+        } else {
+          const workspace = hosted ? hosted.pool.get(user.workspace.id) : local
+          if (key === 'GET /api/events') {
+            const valid = () => {
+              const current = auth.who(req)
+              return current && current.workspace?.id === user.workspace?.id
+            }
+            return workspace.subscribe(res, valid, existsSync(site) ? page().build : undefined)
+          }
+          const route = boardRoutes(workspace)[key]
+          if (!route) throw fail(404, 'Not found.')
+          if (hosted && req.method === 'POST' && !(url.pathname === '/agent' && ['list_tasks', 'repo_changes'].includes(body.tool))
+            && hosted.summary(user).readOnly) throw fail(402, 'This workspace is read-only.')
+          out = route(body, user)
+        }
+      }
       if (out.cookie) res.setHeader('set-cookie', out.cookie)
+      if (out.file) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store',
+        'content-disposition': 'attachment; filename="duskboard.db"' }).end(out.file)
       json(out.status ?? 200, out.value)
     } catch (error) {
-      if (!error.status) console.error(error)
+      if (error.errcode === 13) return json(413, { error: 'Workspace storage limit reached.' })
+      if (!error.status) console.error('Request failed', error.message)
       json(error.status ?? 500, { error: error.status ? error.message : 'Server error.' })
     }
   })
 
-  // A copy of the database each day, kept two weeks.
-  function backup() {
-    const dir = path.join(path.dirname(file), 'backups')
-    mkdirSync(dir, { recursive: true })
-    const today = path.join(dir, `duskboard-${dayKey()}.db`)
-    try { if (!existsSync(today)) db.prepare('VACUUM INTO ?').run(today) } catch (error) { console.error('Backup failed:', error.message) }
-    for (const name of readdirSync(dir)) {
-      const day = name.match(/^duskboard-(\d{4}-\d\d-\d\d)\.db$/)?.[1]
-      if (day && day < offset(dayKey(), -14)) rmSync(path.join(dir, name))
-    }
+  async function backup() {
+    try {
+      if (hosted) await hosted.maintenance()
+      else local.backup(path.join(path.dirname(file), 'backups'), 'duskboard')
+    } catch (error) { console.error('Backup failed:', error.message) }
   }
-  backup()
+  void backup()
   setInterval(backup, 3600e3).unref()
-
-  // Docker stops containers with SIGTERM; closing the database first leaves it whole.
-  process.on('SIGTERM', () => { board.close(); process.exit(0) })
+  setInterval(() => hosted ? hosted.pool.tick() : local.heartbeat(), 30e3).unref()
+  process.on('SIGTERM', () => { (hosted || local).close(); process.exit(0) })
   server.listen(Number(process.env.PORT ?? 8080), () => console.log(`Duskboard listening on port ${server.address().port}`))
 }

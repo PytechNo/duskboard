@@ -345,6 +345,13 @@ svg:is(.purple,.orange,.blue,.pink,.teal,.indigo,.green,.gray) { color: var(--in
 .small-dialog { width: min(414px, calc(100vw - 32px)); }
 .sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
 .sign-in h1 { font-size: 16px; letter-spacing: -.3px; }
+.hosted-sign-in { background: var(--canvas); }
+.hosted-sign-in .dialog-actions { flex-wrap: wrap; }
+.hosted-sign-in .dialog-body .danger { color: var(--red); }
+.hosted-settings { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
+.hosted-settings select { width: 100%; }
+.hosted-settings input { min-width: 0; }
+.hosted-settings .text-btn { align-self: start; margin-top: 4px; }
 .dialog-head, .dialog-actions { display: flex; align-items: center; padding: 15px 22px; gap: 10px; }
 .dialog-head { justify-content: space-between; border-bottom: 1px solid var(--line); }
 .dialog form { display: flex; flex-direction: column; max-height: max(280px, calc(100dvh - 95px)); }

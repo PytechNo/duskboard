@@ -4,5 +4,10 @@ site/
 test-results/
 playwright-report/
 *.local
+.env
+hosted.json
+*.db
+*.db-wal
+*.db-shm
 data/
 out/

@@ -3,12 +3,14 @@
 FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-# Packages only build the page; the server needs none. Electron's binary isn't needed for that.
+COPY server/package.json server/
+# Electron's binary isn't needed for the page.
 RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
 COPY index.html vite.config.ts tsconfig.json ./
 COPY src src
 # The shareable build (site/), which opens empty: the seeded one (dist/) is only for the browser tests.
 RUN npx vite build
+RUN npm ci --workspace=server --omit=dev --ignore-scripts
 
 FROM node:24-alpine
 LABEL org.opencontainers.image.title="Duskboard" \
@@ -18,6 +20,7 @@ LABEL org.opencontainers.image.title="Duskboard" \
 WORKDIR /app
 ENV NODE_ENV=production DUSKBOARD_DB=/data/duskboard.db PORT=8080
 COPY package.json ./
+COPY --from=build /app/node_modules node_modules
 COPY server server
 COPY src/model.ts src/model.ts
 COPY --from=build /app/site site

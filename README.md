@@ -14,7 +14,7 @@ Duskboard keeps them the same.
 - **Live on every device.** A change on one PC or phone shows up on every open board within a second.
 - **Yours to run.** One small container with a SQLite database and daily backups. No external services.
 
-Duskboard is free software under the AGPL-3.0. A hosted edition, for people who'd rather not run a server, is planned.
+Duskboard is free software under the AGPL-3.0. The same image also supports [hosting multiple workspaces](docs/hosting.md).
 How to use the board day to day is in the [guide](docs/guide.md).
 
 ## Run it with Docker

@@ -121,7 +121,8 @@ setInterval(async () => {
     const dirs = new Map()
     for (const [name, dir] of localRepos()) dirs.set(dir, [...dirs.get(dir) ?? [], name])
     const repos = [...dirs].map(([dir, names]) => ({ path: dir, names }))
-    const response = await fetch(new URL('/up', address), { signal: AbortSignal.timeout(10000), redirect: 'error' })
+    const response = await fetch(new URL('/up', address), { signal: AbortSignal.timeout(10000), redirect: 'error',
+      headers: { cookie: `duskboard=${session.value}` } })
     if (!response.ok) throw new Error(`Duskboard answered ${response.status}.`)
     const { version } = await response.json()
     const today = dayKey()

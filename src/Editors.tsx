@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
+import { HostedContext, WorkspaceSettings, workspaceHeaders } from './Hosted'
 import { Bot, Check, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react'
 import { aiConnected, Choice, DatePicker, DragOut, GroupLabel, Modal, PriorityLabel, projectIcons, server, StatusIcon, type AIConnection } from './ui'
 import { colors, dayKey, icons, parsePlan, priorities, setStatus, statuses, validRepo, type Plan, type Profile, type Project, type Task } from './model'
@@ -183,6 +184,7 @@ export function exportPlan(plan: Plan) {
 }
 
 export function Settings({ plan, close, save, preview }: { plan: Plan; close: () => void; save: (p: Plan) => void; preview: boolean }) {
+  const hosted = useContext(HostedContext)
   const [user, setUser] = useState(plan.user)
   const [backup, setBackup] = useState<Plan>()
   const [error, setError] = useState(false)
@@ -191,6 +193,7 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
   return <Modal title="Settings" close={close} className="small-dialog">
     <form onSubmit={e => { e.preventDefault(); if (user.trim()) save({ ...plan, user: user.trim() }) }}>
       <div className="dialog-body">
+        <WorkspaceSettings />
         <label className="field">Display name
           <input required maxLength={60} value={user} onChange={e => setUser(e.target.value)} />
         </label>
@@ -201,7 +204,7 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
             'Changes are saved in this browser on this device. Export a backup before clearing browser data or moving to another device.'}</p>
           <div className="row">
             <button type="button" className="btn" onClick={() => exportPlan(plan)}><Download size={16} />Export backup</button>
-            <button type="button" className="btn" onClick={() => file.current?.click()}><Upload size={16} />Import</button>
+            <button type="button" className="btn" disabled={hosted?.readOnly} onClick={() => file.current?.click()}><Upload size={16} />Import</button>
             {server && <button type="button" className="btn" onClick={() => fetch('/api/logout',
               { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).finally(() => location.reload())}>
               <LogOut size={16} />Sign out</button>}
@@ -220,7 +223,7 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
           <p>{ai && ai !== 'error' ? aiConnected(ai.result)
             : 'Let Claude and other AI assistants on this computer read and change the board.'}</p>
           <div className="row"><button type="button" className="btn" onClick={() => fetch('/api/token', { method: 'POST',
-            headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.ok ? r.json() : Promise.reject())
+            headers: { 'content-type': 'application/json', ...workspaceHeaders(hosted) }, body: '{}' }).then(r => r.ok ? r.json() : Promise.reject())
             .then(({ token }) => window.duskboard!.connectAI(token)).then(result => setAi({ result }), () => setAi('error'))}>
             <Bot size={16} />Connect AI assistants</button></div>
           {ai === 'error' && <div className="danger" role="alert">Couldn't connect. Try again.</div>}

@@ -1,9 +1,14 @@
 .git
 node_modules
+**/node_modules
+.claude
+.env*
 dist
 site
 data
 test-results
 playwright-report
 *.db
+*.db-*
+hosted.json
 out

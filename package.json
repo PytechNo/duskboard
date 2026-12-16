@@ -23,6 +23,7 @@
   },
   "homepage": "https://github.com/PytechNo/duskboard#readme",
   "type": "module",
+  "workspaces": ["server"],
   "private": true,
   "license": "AGPL-3.0-only",
   "dependencies": {

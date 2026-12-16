@@ -5,6 +5,7 @@ import { Workspace } from './Workspace'
 import './styles.css'
 import { Landing } from './Landing'
 import { server } from './ui'
+import { HostedContext, HostedSignIn, openLink } from './Hosted'
 
 // The desktop app and the server are the board only: no landing page or demo.
 const inAppRoute = () => !!window.duskboard || server || location.hash === '#app'
@@ -62,10 +63,18 @@ async function start() {
     document.title = 'Duskboard'
     // The board only comes from the server, after signing in.
     const response = await fetch('/api/plan').catch(() => undefined)
+    const token = location.hash.match(/^#link=([\w-]+)$/)?.[1]
+    if (token) {
+      root.render(await openLink(token))
+      return
+    }
     if (response?.ok) {
-      const { plan, version } = await response.json()
-      root.render(<StrictMode><Home startingPlan={plan} version={version} /></StrictMode>)
-    } else if (response?.status === 401) root.render(<SignIn setup={(await response.json().catch(() => ({}))).setup} />)
+      const { plan, version, hosted } = await response.json()
+      root.render(<StrictMode><HostedContext.Provider value={hosted}><Home startingPlan={plan} version={version} /></HostedContext.Provider></StrictMode>)
+    } else if (response?.status === 401) {
+      const { setup, hosted, emailEnabled } = await response.json().catch(() => ({}))
+      root.render(hosted ? <HostedSignIn emailEnabled={emailEnabled} /> : <SignIn setup={setup} />)
+    }
     else root.render(<main className="sign-in">Can't reach the server. Reload to try again.</main>)
     return
   }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { HostedContext, workspaceHeaders } from './Hosted'
 import { Download, FolderGit2, PanelLeft, Pencil, Plus, RefreshCw, SearchX, X } from 'lucide-react'
 import {
   applyDiff, assignGroup, dayKey, groups, mergeChecklist, newTask, noFilters, offset, onBoard, orders, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus,
@@ -45,6 +46,7 @@ function takeView() {
 }
 
 export function Workspace({ startingPlan, preview = false, version = 0 }: { startingPlan: Plan; preview?: boolean; version?: number }) {
+  const hosted = useContext(HostedContext)
   const [initial] = useState(() => preview ? { plan: startingPlan, error: false } : readStorage(startingPlan))
   const [plan, setPlan] = useState(initial.plan)
   // AI actions can arrive back to back before React re-renders, so each builds on the last committed plan.
@@ -123,8 +125,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   const send = (previous: Plan, next: Plan) => {
     saving.current++
     return fetch('/api/changes',
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(planDiff(previous, next)) })
-      .then(response => response.status === 401 ? location.reload() : response.ok ? response.json() : Promise.reject())
+      { method: 'POST', headers: { 'content-type': 'application/json', ...workspaceHeaders(hosted) }, body: JSON.stringify(planDiff(previous, next)) })
+      .then(response => [401, 402, 409].includes(response.status) ? location.reload() : response.ok ? response.json() : Promise.reject())
       .then(update => { if (update) { setStorageError(false); receive(update) } })
       .catch(() => {
         setStorageError(true)
@@ -134,6 +136,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
       .finally(() => saving.current--)
   }
   const commit = (next: Plan, message?: string) => {
+    if (hosted?.readOnly) { setNotice({ message: 'This workspace is read-only.' }); return }
     // Leave unreadable data untouched and keep export available in restricted browsers.
     if (!preview && !initial.error) {
       if (server) void send(latest.current, next)
@@ -228,7 +231,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     }
   }, [])
   useEffect(() => {
-    if (preview) return
+    if (preview || server) return
     const sync = (e: StorageEvent) => {
       if (e.key !== storageKey || !e.newValue) return
       try {
@@ -250,7 +253,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     let retry: ReturnType<typeof setTimeout>
     // While the server restarts, the proxies answer with an error and EventSource stops for good: start it again.
     const connect = () => {
-      source = new EventSource('/api/events')
+      source = new EventSource('/api/events' + (hosted ? '?workspace=' + hosted.id : ''))
       source.onmessage = e => {
         setStorageError(false)
         const update = JSON.parse(e.data)
@@ -262,7 +265,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
       source.onerror = () => {
         setStorageError(true)
         if (source?.readyState === EventSource.CLOSED) retry = setTimeout(async () => {
-          if ((await fetch('/api/plan').catch(() => undefined))?.status === 401) location.reload()
+          const response = await fetch('/api/plan', { headers: workspaceHeaders(hosted) }).catch(() => undefined)
+          if (response && [401, 409].includes(response.status)) location.reload()
           else connect()
         }, 5000)
       }
@@ -314,6 +318,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
         settings={() => setSettings(true)} toggle={() => setSidebar(false)} />
     </>}
     <div className="task-area" role={preview ? undefined : 'main'}>
+      {hosted?.readOnly && <div className="warning" role="status">This workspace is read-only.
+        <button onClick={() => setSettings(true)}>Workspace settings</button></div>}
       {storageError && <div className="warning" role="alert">{server ? "Can't reach the server, so changes aren't saved." : 'Browser storage unavailable. Changes may be lost on reload.'}
         <button onClick={() => exportPlan(plan)}>Export backup</button>
       </div>}
@@ -325,7 +331,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
           {project && <button className="icon-btn" aria-label="Edit project" onClick={() => editProject(project)}><Pencil size={16} /></button>}
           <div className="end actions">
             <SearchBox search={search} setSearch={setSearch} />
-            <button className="btn primary new-task" onClick={() => add()} title="New task (N)" aria-label="New task"><Plus size={18} /><span>New task</span></button>
+            <button className="btn primary new-task" disabled={hosted?.readOnly} onClick={() => add()} title="New task (N)" aria-label="New task"><Plus size={18} /><span>New task</span></button>
           </div>
         </div>
         <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
