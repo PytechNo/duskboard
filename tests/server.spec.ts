@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Route } from '@playwright/test'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -81,6 +81,56 @@ test('signing in opens the board, and a change on one device shows on the others
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
   await phone.reload()
   await expect(phone.getByRole('article').filter({ hasText: 'Renamed on the PC' })).toBeVisible()
+})
+
+test('a window open across a deploy loads the new page while nobody is looking, and comes back as it was', async ({ page }) => {
+  // Until the route goes, this window gets an older build of the page than the one the server serves now.
+  const older = async (route: Route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()).replace(/(name="duskboard-build" content=")\w+/, '$1older') })
+  }
+  await page.route(server.url + '/', older)
+  await signIn(page)
+  // Someone using the window gets a Reload button: it doesn't reload under their hands.
+  const ready = page.getByRole('status').filter({ hasText: 'A new version of Duskboard is ready.' })
+  await expect(ready).toBeVisible()
+  await page.getByRole('navigation', { name: 'Tasks and projects' }).getByRole('button', { name: /Today/ }).click()
+  await page.getByRole('button', { name: 'List', exact: true }).click()
+  const mark = () => page.evaluate(() => { Object.assign(window, { before: true }) })
+  const reloaded = () => page.evaluate(() => !('before' in window))
+  // Waiting for a reload: in the middle of one, the page can't answer yet.
+  const settled = () => reloaded().catch(() => false)
+  const hide = () => page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const sameView = async () => {
+    await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  }
+
+  // Hidden with a dialog open, it waits. Once the dialog closes, it reloads, on the same view.
+  await page.getByRole('button', { name: 'New task', exact: true }).click()
+  await mark()
+  await hide()
+  expect(await reloaded()).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect.poll(settled).toBe(true)
+  await sameView()
+
+  // A proxy still serving the older page doesn't make it reload again for the same build.
+  await expect(ready).toBeVisible()
+  await mark()
+  await hide()
+  await page.waitForTimeout(1000)
+  expect(await reloaded()).toBe(false)
+
+  // Once the new page comes through, Reload brings it, with nothing more to offer.
+  await page.unroute(server.url + '/', older)
+  await ready.getByRole('button', { name: 'Reload' }).click()
+  await expect.poll(settled).toBe(true)
+  await sameView()
+  await expect(ready).toHaveCount(0)
 })
 
 test('saving an open checklist preserves a tick synced from PLAN.md while editing', async ({ page }) => {

@@ -50,7 +50,12 @@ test('the server keeps one board for signed-in people and AI tokens, and sends e
     buffer = rest.join('\n\n')
     return JSON.parse(event.replace(/^data: /, ''))
   }
-  assert.equal((await next()).version, 0)
+  // The first message also names the build of the page the server serves, as the page itself does, so a window open
+  // across a deploy can tell its page is old.
+  const first = await next()
+  assert.equal(first.version, 0)
+  assert.match(first.build, /^[0-9a-f]{16}$/)
+  assert.ok((await (await get('/')).text()).includes(`<meta name="duskboard-build" content="${first.build}">`))
 
   const task = { ...newTask('inbox'), title: 'From the phone' }
   assert.deepEqual(await json(post('/api/changes', planDiff(blankPlan, { ...blankPlan, tasks: [task] }), cookie)),

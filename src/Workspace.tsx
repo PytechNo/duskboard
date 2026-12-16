@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderGit2, PanelLeft, Pencil, Plus, SearchX, X } from 'lucide-react'
+import { FolderGit2, PanelLeft, Pencil, Plus, RefreshCw, SearchX, X } from 'lucide-react'
 import {
-  applyDiff, assignGroup, dayKey, mergeChecklist, newTask, noFilters, offset, onBoard, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus, storageKey,
-  uid, visibleTasks, type Filters, type Group, type Order, type Plan, type PlanDiff, type Profile, type Project, type Scope, type Task, type View,
+  applyDiff, assignGroup, dayKey, groups, mergeChecklist, newTask, noFilters, offset, onBoard, orders, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus,
+  storageKey, uid, visibleTasks, type Filters, type Group, type Order, type Plan, type PlanDiff, type Profile, type Project, type Scope, type Task, type View,
 } from './model'
 import { ProfileEditor, ProjectEditor, Settings, TaskEditor, exportPlan } from './Editors'
 import { Board, CalendarView, ListView, TaskContext } from './Views'
 import { Sidebar, SearchBox, Toolbar } from './Navigation'
-import { ProjectIcon, server } from './ui'
+import { ProjectIcon, build, server } from './ui'
 
 // From the server, the board was loaded before the page started (main.tsx).
 function readStorage(initialPlan: Plan) {
@@ -23,6 +23,26 @@ function readStorage(initialPlan: Plan) {
 const mobileQuery = window.matchMedia('(max-width: 980px)')
 // The profile open in the app is a setting of this window, not part of the board.
 const profileKey = 'duskboard.profile'
+// What the window shows, handed to the page that replaces it after a deploy so the board comes back as it was. That page
+// is a new build, so it keeps only the values it still knows.
+const viewKey = 'duskboard.view'
+// The build this window last reloaded for by itself: a page still older after that waits for the Reload button.
+const reloadedKey = 'duskboard.reloaded-for'
+function takeView() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(viewKey) ?? '{}') ?? {}
+    sessionStorage.removeItem(viewKey)
+    const text = (value: unknown) => typeof value === 'string' ? value : undefined
+    const filters = Object.fromEntries(Object.entries(noFilters).map(([key, empty]) => {
+      const value = saved.filters?.[key]
+      return [key, typeof value === typeof empty && Array.isArray(value) === Array.isArray(empty) ? value : empty]
+    })) as Filters
+    return { scope: text(saved.scope), search: text(saved.search) ?? '', filters,
+      month: /^\d{4}-\d\d-\d\d$/.test(saved.month) ? saved.month as string : undefined,
+      view: (['Board', 'List', 'Calendar'] as const).find(v => v === saved.view),
+      group: groups.find(g => g === saved.group), order: orders.find(o => o === saved.order) }
+  } catch { return undefined }
+}
 
 export function Workspace({ startingPlan, preview = false, version = 0 }: { startingPlan: Plan; preview?: boolean; version?: number }) {
   const [initial] = useState(() => preview ? { plan: startingPlan, error: false } : readStorage(startingPlan))
@@ -34,13 +54,24 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   const shown = useRef(version)
   const [storageError, setStorageError] = useState(initial.error)
   const [today, setToday] = useState(dayKey())
-  const [scope, setScope] = useState('All tasks')
-  const [view, setView] = useState<View>('Board')
-  const [group, setGroup] = useState<Group>('Status')
-  const [order, setOrder] = useState<Order>('Manual')
-  const [month, setMonth] = useState(today)
-  const [filters, setFilters] = useState<Filters>(noFilters)
-  const [search, setSearch] = useState('')
+  const [restored] = useState(() => server && !preview ? takeView() : undefined)
+  const [scope, setScope] = useState(() => restored?.scope &&
+    (scopes.includes(restored.scope as Scope) || initial.plan.projects.some(p => p.id === restored.scope)) ? restored.scope : 'All tasks')
+  const [view, setView] = useState<View>(restored?.view ?? 'Board')
+  const [group, setGroup] = useState<Group>(restored?.group ?? 'Status')
+  const [order, setOrder] = useState<Order>(restored?.order ?? 'Manual')
+  const [month, setMonth] = useState(restored?.month ?? today)
+  const [filters, setFilters] = useState<Filters>(restored?.filters ?? noFilters)
+  const [search, setSearch] = useState(restored?.search ?? '')
+  const shownView = useRef({ scope, view, group, order, month, filters, search })
+  shownView.current = { scope, view, group, order, month, filters, search }
+  // A newer build the server serves now, and the changes sent that it hasn't answered yet, which a reload would cut off.
+  const [newBuild, setNewBuild] = useState('')
+  const saving = useRef(0)
+  const reload = () => {
+    try { sessionStorage.setItem(viewKey, JSON.stringify(shownView.current)) } catch { /* it opens on All tasks */ }
+    location.reload()
+  }
   const [sidebar, setSidebar] = useState(!mobileQuery.matches)
   const [editor, setEditor] = useState<Task>()
   const [projectEditor, setProjectEditor] = useState<{ project: Project; select?: (id: string) => void }>()
@@ -86,15 +117,19 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     if (message) setNotice({ message, undo })
   }
   // The server merges the change into its board. A change it refuses, or never gets, is undone here too.
-  const send = (previous: Plan, next: Plan) => fetch('/api/changes',
-    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(planDiff(previous, next)) })
-    .then(response => response.status === 401 ? location.reload() : response.ok ? response.json() : Promise.reject())
-    .then(update => { if (update) { setStorageError(false); receive(update) } })
-    .catch(() => {
-      setStorageError(true)
-      latest.current = applyDiff(latest.current, planDiff(next, previous))
-      setPlan(latest.current)
-    })
+  const send = (previous: Plan, next: Plan) => {
+    saving.current++
+    return fetch('/api/changes',
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(planDiff(previous, next)) })
+      .then(response => response.status === 401 ? location.reload() : response.ok ? response.json() : Promise.reject())
+      .then(update => { if (update) { setStorageError(false); receive(update) } })
+      .catch(() => {
+        setStorageError(true)
+        latest.current = applyDiff(latest.current, planDiff(next, previous))
+        setPlan(latest.current)
+      })
+      .finally(() => saving.current--)
+  }
   const commit = (next: Plan, message?: string) => {
     // Leave unreadable data untouched and keep export available in restricted browsers.
     if (!preview && !initial.error) {
@@ -218,6 +253,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
         const update = JSON.parse(e.data)
         if (update.drift) setDrift(update.drift)
         if (update.plan) receive(update)
+        // Each connection starts with the build the server has, so a window open across a deploy finds out here.
+        if (update.build && build) setNewBuild(update.build === build ? '' : update.build)
       }
       source.onerror = () => {
         setStorageError(true)
@@ -230,6 +267,29 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     connect()
     return () => { source?.close(); clearTimeout(retry) }
   }, [])
+  // After a deploy, the new page loads while nobody is looking at this window: hidden, minimized or behind another app.
+  // Not while a dialog is open or a change is on its way, and only once per build, in case a proxy still serves the
+  // old page. Someone using the window gets a Reload button instead.
+  useEffect(() => {
+    if (!newBuild || editor || projectEditor || profileEditor || settings) return
+    try { if (sessionStorage.getItem(reloadedKey) === newBuild) return } catch { return }
+    let timer: ReturnType<typeof setTimeout>
+    const check = () => {
+      clearTimeout(timer)
+      if (!document.hidden && document.hasFocus()) return
+      if (saving.current) { timer = setTimeout(check, 1000); return }
+      try { sessionStorage.setItem(reloadedKey, newBuild) } catch { return }
+      reload()
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('blur', check)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('blur', check)
+    }
+  }, [newBuild, editor, projectEditor, profileEditor, settings])
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (preview && !(e.target instanceof Element && e.target.closest('.app'))) return
@@ -267,6 +327,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
         </div>
         <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
           group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
+        {newBuild && <p className="drift" role="status"><RefreshCw size={15} />A new version of Duskboard is ready.
+          <button className="text-btn" onClick={reload}>Reload</button></p>}
         {repoSyncErrors.length > 0 && <p className="drift" role="status" title={repoSyncErrors.join('\n')}>
           <FolderGit2 size={15} />Planning file sync needs attention. {repoSyncErrors[0]}</p>}
         {behind.length > 0 && <p className="drift" title={"Board changes these repositories' files don't show yet. The desktop " +

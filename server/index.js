@@ -54,7 +54,10 @@ if (command) board.close()
 else serve()
 
 function serve() {
-  const page = path.join(here, '../site/index.html')
+  const site = path.join(here, '../site/index.html')
+  // The page as built, and a short id for that build. Each open window compares its own with the one its live updates
+  // bring, and loads a new page after a deploy. Both come from the file as it is now, so they always agree.
+  const page = () => { const html = readFileSync(site, 'utf8'); return { html, build: sha(html).slice(0, 16) } }
   const sessionDays = 90
   const failures = new Map()
   const dummy = hashPassword(secret())
@@ -151,7 +154,8 @@ function serve() {
     'GET /api/plan': () => ({ value: { plan: current(), version: board.version(), drift: board.drift() } }),
     'GET /api/events': (req, _user, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
-      res.write(`data: ${JSON.stringify({ plan: current(), version: board.version(), drift: board.drift() })}\n\n`)
+      const build = existsSync(site) ? page().build : undefined
+      res.write(`data: ${JSON.stringify({ plan: current(), version: board.version(), drift: board.drift(), build })}\n\n`)
       streams.set(res, req)
       req.on('close', () => streams.delete(res))
     },
@@ -215,10 +219,11 @@ function serve() {
     const url = new URL(req.url, 'http://host')
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       // The public build: the board itself only comes from the API, after login.
-      if (!existsSync(page)) return res.writeHead(404).end('Build the app first: npx vite build')
-      // The mark tells the page to sign in and use the API instead of browser storage.
+      if (!existsSync(site)) return res.writeHead(404).end('Build the app first: npx vite build')
+      // The marks tell the page to sign in and use the API instead of browser storage, and which build it is.
+      const { html, build } = page()
       return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' })
-        .end(readFileSync(page, 'utf8').replace('<head>', '<head><meta name="duskboard-server">'))
+        .end(html.replace('<head>', `<head><meta name="duskboard-server"><meta name="duskboard-build" content="${build}">`))
     }
     const route = routes[`${req.method} ${url.pathname}`]
     const json = (status, value) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })

@@ -45,6 +45,8 @@ export function aiConnected(result: AIConnection | undefined) {
 }
 // Served by Duskboard's server, which marks the page: the board lives there, shared by every device.
 export const server = !!document.querySelector('meta[name="duskboard-server"]')
+// Which build of the page this is, also marked by the server. Its live updates name the build it serves now.
+export const build = document.querySelector('meta[name="duskboard-build"]')?.getAttribute('content') ?? ''
 
 // Desktop app only: drags the task out as a Markdown file into a chat, folder or email. Stopping the mouse
 // and touch events keeps the board's own card dragging from starting too.

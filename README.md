@@ -83,6 +83,7 @@ It prints a new password. Resetting a password signs that account out everywhere
   `/data/backups/duskboard-YYYY-MM-DD.db` and keeps 14 days. Back up the volume somewhere else as well.
 - To restore, stop the container, replace `duskboard.db` with a backup, and start it again.
 - To update: `docker compose pull && docker compose up -d`. The database is brought up to date when the server starts.
+  Open boards, the desktop app's included, load the new version by themselves while nobody is using them.
 
 ### Settings
 

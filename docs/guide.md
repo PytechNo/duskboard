@@ -28,6 +28,11 @@ Two people editing at once keep each other's work, because each change sends onl
 field at the same moment, the later one wins. When the server can't be reached, the board says so and undoes the change
 on screen rather than losing it later.
 
+After the server is updated, open boards, the desktop app's included, load the new version by themselves the next time
+nobody is looking at them: hidden, minimized or behind another window. They wait while a dialog is open or a change is
+still being saved, and come back on the same view, filters and search. A board in use shows **A new version of
+Duskboard is ready** with a **Reload** button instead.
+
 ## The desktop app
 
 The desktop app is a window on your server's board. The first time, it asks for the board's address
