@@ -1,0 +1,212 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { newTask, type Task } from '../src/model'
+import { parseTodo, syncTodo } from '../src/todo'
+import { serve } from './serve'
+
+const today = '2026-12-15'
+const task = (title: string, items: string[] = [], fields: Partial<Task> = {}): Task =>
+  ({ ...newTask('inbox'), title, items: items.map(text => ({ text, checked: false })), ...fields })
+const tick = (text: string, line: string) => text.replace(`- [ ] ${line}`, `- [x] ${line}`)
+// Writes the block, then applies the file's edits to the board, as electron/todo.js does.
+const emptyTodo = '# TODO\n\n<!-- duskboard:start -->\n<!-- duskboard:end -->\n'
+const write = (text: string, tasks: Task[]) => syncTodo(text, tasks, today)!.text
+
+test('an empty opted-in block is populated and a round trip changes nothing', () => {
+  const tasks = [task('Ship it', ['Build', 'Test']), task('Later', [], { status: 'Waiting' })]
+  const text = write(emptyTodo, tasks)
+  assert.match(text, /^# TODO\n\n<!-- duskboard:start: [^\n]+ -->\n\n## Ship it <!-- duskboard:task [a-z0-9-]+ [0-9a-f]{6} 0 o[0-9a-f]{6} o[0-9a-f]{6} -->\nStatus: To do\n- \[ \] Build\n- \[ \] Test\n\n## Later <!-- [^\n]+ -->\nStatus: Waiting\n\n<!-- duskboard:end -->\n$/)
+  assert.deepEqual(syncTodo(text, tasks, today), { edits: [], conflicts: [], text })
+  // A TODO.md without the markers is the user's alone.
+  assert.equal(syncTodo('# My list\n- [ ] Mine\n', tasks, today), undefined)
+})
+
+test('only the block changes: the rest of the file stays byte for byte, CRLF included', () => {
+  const text = 'Intro\r\n\r\n<!-- duskboard:start -->\r\n<!-- duskboard:end -->\r\n\r\n## Mine\r\n- [ ] Not the board\'s\r\n'
+  const out = write(text, [task('Ship it', ['Build'])])
+  assert.ok(out.startsWith('Intro\r\n\r\n<!-- duskboard:start: '))
+  assert.ok(out.endsWith('<!-- duskboard:end -->\r\n\r\n## Mine\r\n- [ ] Not the board\'s\r\n'))
+  assert.doesNotMatch(out, /[^\r]\n/)
+  assert.equal(parseTodo(out)!.tasks[0].items[0].text, 'Build')
+})
+
+test('edits on either side since the last sync are merged, ticks per item', () => {
+  const board = task('Ship it', ['Build', 'Test', 'Deploy'])
+  const text = write(emptyTodo, [board])
+  // The file ticks Build, renames the task and starts it; the board ticks Test meanwhile.
+  const edited = tick(text, 'Build').replace('## Ship it', '## Ship it today').replace('Status: To do', 'Status: in progress')
+  const moved = { ...board, items: board.items.map(i => i.text === 'Test' ? { ...i, checked: true } : i) }
+  const { edits, conflicts, text: out } = syncTodo(edited, [moved], today)!
+  assert.deepEqual(conflicts, [])
+  assert.deepEqual(edits, [{ id: board.id, title: 'Ship it today', status: 'In progress',
+    items: [{ text: 'Build', checked: true }, { text: 'Test', checked: true }, { text: 'Deploy', checked: false }] }])
+  assert.match(out, /## Ship it today <!--[^\n]+-->\nStatus: In progress\n- \[x\] Build\n- \[x\] Test\n- \[ \] Deploy\n/)
+  // Once the board has the edits, the file and board agree.
+  const applied = { ...moved, ...edits[0] } as Task
+  assert.deepEqual(syncTodo(out, [applied], today)!.edits, [])
+
+  // Items added, removed and reworded in the file keep their place; one added on the board joins too.
+  const reworded = text.replace('- [ ] Test\n', '- [ ] Test on a phone\n- [ ] Write notes\n').replace('- [ ] Deploy\n', '')
+  const added = { ...board, items: [...board.items, { text: 'Tell people', checked: false }] }
+  assert.deepEqual(syncTodo(reworded, [added], today)!.edits[0].items!.map(i => i.text), ['Build', 'Test on a phone', 'Write notes', 'Tell people'])
+})
+
+test('each occurrence of a repeated checklist label syncs independently in existing blocks', () => {
+  const board = task('Review twice', ['Review', 'Ship', 'Review'])
+  const text = write(emptyTodo, [board])
+  const first = tick(text, 'Review')
+  const last = text.replace('- [ ] Ship\n- [ ] Review', '- [ ] Ship\n- [x] Review')
+  for (const [file, checks] of [[first, [true, false, false]], [last, [false, false, true]]] as const) {
+    const { edits, text: out } = syncTodo(file, [board], today)!
+    const items = edits[0].items!
+    assert.deepEqual(items.map(i => i.checked), checks)
+    assert.deepEqual(syncTodo(out, [{ ...board, items }], today), { edits: [], conflicts: [], text: out })
+  }
+  const boardTick = { ...board, items: board.items.map((item, i) => ({ ...item, checked: i === 2 })) }
+  const both = syncTodo(first, [boardTick], today)!
+  assert.deepEqual(both.edits[0].items!.map(i => i.checked), [true, false, true])
+  assert.equal(write(text, [boardTick]), write(last, [boardTick]))
+})
+
+test('a Git conflict pauses the worker before it can change either side or acknowledge drift', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-conflict-'))
+  const file = join(dir, 'PLAN.md')
+  const clean = write(emptyTodo, [task('Ship it', ['Test'])])
+  const worker = '../electron/todo.js'
+  const { syncTodos } = await import(worker)
+  let requests = 0
+  const connection = { address: 'http://localhost', fetch: () => { requests++; throw new Error('Unexpected request') } }
+  for (const ancestor of ['', '||||||| base\n- [ ] Old\n']) {
+    const conflict = clean.replace('- [ ] Test', '<<<<<<< HEAD\n- [x] Test\n' + ancestor + '=======\n- [ ] Verify\n>>>>>>> branch')
+    await writeFile(file, conflict)
+    const result = await syncTodos(connection, [{ path: dir, names: ['app'] }], today)
+    assert.equal(requests, 0)
+    assert.match(result.failures[0], /Git conflict/)
+    assert.equal(await readFile(file, 'utf8'), conflict)
+  }
+
+  // A modify/delete conflict has an unmerged entry even with clean-looking Markdown.
+  const git = (args: string[], input?: string) =>
+    execFileSync('git', args, { cwd: dir, input, encoding: 'utf8' }).trim()
+  git(['init', '--quiet'])
+  await writeFile(file, clean)
+  const object = git(['hash-object', '-w', 'PLAN.md'])
+  git(['update-index', '--index-info'], `100644 ${object} 2\tPLAN.md\n`)
+  const result = await syncTodos(connection, [{ path: dir, names: ['app'] }], today)
+  assert.match(result.failures[0], /Git conflict in PLAN.md/)
+  assert.equal(requests, 0)
+  assert.equal(await readFile(file, 'utf8'), clean)
+})
+
+test('when both sides changed the same thing, the board wins and the file keeps its version as a note', () => {
+  const board = task('Ship it', ['Build', 'Test'])
+  const text = write(emptyTodo, [board])
+  const file = text.replace('## Ship it', '## Ship it now').replace('- [ ] Build\n', '').replace('Status: To do', 'Status: Done')
+  const theirs = { ...board, title: 'Ship it soon', status: 'Waiting' as const, items: [{ text: 'Build', checked: true }, { text: 'Test', checked: false }] }
+  const { edits, conflicts, text: out } = syncTodo(file, [theirs], today)!
+  assert.deepEqual(edits, [])
+  assert.deepEqual(conflicts, ['"Ship it soon": title "Ship it now"', '"Ship it soon": status Done', '"Ship it soon": removed "Build"'])
+  assert.match(out, /## Ship it soon <!--[^\n]+-->\nStatus: Waiting\n- \[x\] Build\n- \[ \] Test\n> 2026-12-15: not applied, the board changed it too: title "Ship it now"\.\n/)
+  // The note is the file's to keep until someone deletes it.
+  assert.equal(syncTodo(out, [theirs], today)!.text, out)
+
+  // An item the board removed that the file ticked, and a task the board deleted that the file changed.
+  const two = [task('Keep', ['Old', 'New']), task('Drop', ['Gone'])]
+  const ticked = tick(tick(write(emptyTodo, two), 'Old'), 'Gone')
+  const after = syncTodo(ticked, [{ ...two[0], items: [{ text: 'New', checked: false }] }], today)!
+  assert.deepEqual(after.conflicts, ['"Keep": ticked "Old"', `"Drop" is no longer on the board for this repo, so this file's changes to it weren't applied`])
+  assert.doesNotMatch(after.text, /## Drop|- \[.\] Old/)
+  // Deleted on the board and untouched in the file: it just goes.
+  assert.deepEqual(syncTodo(write(emptyTodo, two), [two[0]], today)!.conflicts, [])
+})
+
+test('lines Duskboard does not read are kept, and finished tasks leave after 14 days', () => {
+  const board = [task('Ship it', ['Build']), task('Shipped', [], { status: 'Done', completed: '2026-12-10' })]
+  const text = write(emptyTodo, board).replace('- [ ] Build\n', '- [ ] Build\nSee the deploy notes.\n### My own heading\n- [ ] Mine\n')
+  const out = write(text, board)
+  assert.match(out, /- \[ \] Build\nSee the deploy notes\.\n### My own heading\n- \[ \] Mine\n\n## Shipped/)
+  assert.deepEqual(syncTodo(text, board, today)!.edits, [])
+  assert.doesNotMatch(write(out, [board[0], { ...board[1], completed: '2026-11-30' }]), /Shipped/)
+})
+
+test('sync opts in to one file per repo, retries stale writes and merges edits across repos', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-todo-'))
+  const { url, cli, stop } = await serve(dir)
+  t.after(stop)
+  cli('add-user', 'tester')
+  const token = cli('add-token', 'tester')
+  const call = async (tool: string, args: object) => (await (await fetch(url + '/agent', { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ tool, args }) })).json()).value
+  const board = async () => (await (await fetch(url + '/api/plan', { headers: { authorization: 'Bearer ' + token } })).json())
+  const block = '<!-- duskboard:start -->\n<!-- duskboard:end -->\n'
+  for (const name of ['app', 'site', 'docs']) await mkdir(join(dir, name))
+  const app = join(dir, 'app', 'todo.md')
+  const site = join(dir, 'site', 'TODO.md')
+  const docs = join(dir, 'docs', 'Plan.md')
+  await writeFile(app, block)
+  execFileSync('git', ['init', '--quiet'], { cwd: join(dir, 'app') })
+  execFileSync('git', ['add', 'todo.md'], { cwd: join(dir, 'app') })
+  await writeFile(site, '# Site\n- [ ] By hand\n')
+  await writeFile(docs, '# Plan\n\n' + block)
+  await writeFile(join(dir, 'app', 'PLAN.md'), '# Keep my plan\n')
+  await call('create_task', { title: 'First save, not logged' })
+  const items = ['Build', 'Test', 'Ship'].map(text => ({ text, checked: false }))
+  const { task: ship } = await call('create_task', { title: 'Ship the app', repos: ['github.com/me/app', 'docs'], items })
+  await call('create_task', { title: 'Listed by folder', repos: ['app'] })
+  await call('create_task', { title: 'Site task', repos: ['site'] })
+  const repos = [{ path: join(dir, 'app'), names: ['github.com/me/app', 'app'] }, { path: join(dir, 'site'), names: ['site'] },
+    { path: join(dir, 'docs'), names: ['docs'] }]
+  const file = '../electron/todo.js'
+  const { syncTodos } = await import(file)
+  const sync = (send = fetch) => syncTodos({ address: url, token, fetch: send }, repos, today)
+
+  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${app}.`, `Duskboard updated ${docs}.`], failures: [] })
+  assert.match(await readFile(app, 'utf8'), /## Listed by folder[^]+## Ship the app/)
+  assert.match(await readFile(docs, 'utf8'), /^# Plan\n\n<!-- duskboard:start[^]+## Ship the app/)
+  assert.equal(await readFile(site, 'utf8'), '# Site\n- [ ] By hand\n')
+  assert.equal(await readFile(join(dir, 'app', 'PLAN.md'), 'utf8'), '# Keep my plan\n')
+  await assert.rejects(readFile(join(dir, 'docs', 'TODO.md')), { code: 'ENOENT' })
+  assert.deepEqual((await board()).drift, { site: 1 })
+
+  await writeFile(app, tick(await readFile(app, 'utf8'), 'Test'))
+  await writeFile(docs, tick(await readFile(docs, 'utf8'), 'Ship'))
+  let raced = false
+  const result = await sync(async (input, init) => {
+    if (!raced && String(input).endsWith('/api/planning-edits')) {
+      raced = true
+      await call('update_task', { id: ship.id, items: [{ ...items[0], checked: true }, ...items.slice(1)] })
+      const response = await fetch(input, init)
+      assert.equal(response.status, 409)
+      return response
+    }
+    return fetch(input, init)
+  })
+  assert.equal(raced, true)
+  assert.deepEqual(result.failures, [])
+  assert.deepEqual((await board()).plan.tasks.find((t: Task) => t.id === ship.id).items,
+    items.map(item => ({ ...item, checked: true })))
+  await sync()
+  assert.match(await readFile(app, 'utf8'), /- \[x\] Ship/)
+  // Reading by path alone would miss a case-only rename on Windows.
+  assert.ok((await readdir(join(dir, 'app'))).includes('todo.md'))
+  assert.deepEqual(await readdir(join(dir, 'docs')), ['Plan.md'])
+  assert.deepEqual((await board()).drift, { site: 1 })
+
+  const duplicate = join(dir, 'docs', 'TODO.md')
+  await writeFile(duplicate, block)
+  const before = await readFile(docs, 'utf8')
+  await call('update_task', { id: ship.id, title: 'Renamed on the board' })
+  const ambiguous = await sync()
+  assert.match(ambiguous.failures[0], /either TODO.md or PLAN.md/)
+  assert.equal(await readFile(docs, 'utf8'), before)
+  assert.equal(await readFile(duplicate, 'utf8'), block)
+  assert.deepEqual((await board()).drift, { docs: 1, site: 1 })
+  await writeFile(duplicate, '# Manual notes')
+  assert.deepEqual((await sync()).failures, [])
+  assert.match(await readFile(docs, 'utf8'), /Renamed on the board/)
+  assert.deepEqual((await board()).drift, { site: 1 })
+})

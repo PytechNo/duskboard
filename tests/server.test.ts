@@ -1,0 +1,152 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtemp, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { blankPlan, dayKey, newTask, parsePlan, planDiff } from '../src/model'
+import { serve } from './serve'
+
+async function start(t: { after: (fn: () => void) => void }, dir?: string) {
+  dir ??= await mkdtemp(join(tmpdir(), 'duskboard-server-'))
+  const { url, cli, setupCode, stop } = await serve(dir)
+  t.after(stop)
+  const get = (path: string, headers = {}) => fetch(url + path, { headers })
+  const post = (path: string, body: unknown, headers = {}) => fetch(url + path,
+    { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  const signIn = async () => {
+    const login = await post('/api/login', { name: 'tester', password: cli('add-user', 'tester') })
+    return { cookie: login.headers.get('set-cookie')!.split(';')[0] }
+  }
+  return { dir, url, cli, setupCode, get, post, signIn }
+}
+const json = async (response: Promise<Response>) => (await response).json()
+
+test('the server keeps one board for signed-in people and AI tokens, and sends every change live', async t => {
+  const { dir, url, cli, get, post } = await start(t)
+
+  // Nothing but the health check without signing in.
+  assert.equal((await get('/up')).status, 200)
+  assert.equal((await get('/api/plan')).status, 401)
+  assert.equal((await post('/api/changes', {})).status, 401)
+
+  const password = cli('add-user', 'tester')
+  assert.equal((await post('/api/login', { name: 'tester', password: 'wrong' })).status, 401)
+  for (let i = 0; i < 5; i++) await post('/api/login', { name: 'nobody', password: 'guess' })
+  assert.equal((await post('/api/login', { name: 'nobody', password: 'guess' })).status, 429)
+  const login = await post('/api/login', { name: 'tester', password })
+  assert.equal(login.status, 204)
+  assert.match(login.headers.get('set-cookie')!, /HttpOnly; Secure; SameSite=Strict/)
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] }
+
+  // A new server starts from a blank board. Open windows get it, then every change.
+  assert.deepEqual(await json(get('/api/plan', cookie)), { plan: blankPlan, version: 0, drift: {} })
+  const reader = (await get('/api/events', cookie)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  t.after(() => reader.cancel())
+  let buffer = ''
+  const next = async () => {
+    while (!buffer.includes('\n\n')) buffer += (await reader.read()).value
+    const [event, ...rest] = buffer.split('\n\n')
+    buffer = rest.join('\n\n')
+    return JSON.parse(event.replace(/^data: /, ''))
+  }
+  assert.equal((await next()).version, 0)
+
+  const task = { ...newTask('inbox'), title: 'From the phone' }
+  assert.deepEqual(await json(post('/api/changes', planDiff(blankPlan, { ...blankPlan, tasks: [task] }), cookie)),
+    { plan: { ...blankPlan, tasks: [task] }, version: 1 })
+  assert.deepEqual((await next()).plan.tasks, [task])
+
+  // A change that would break the board, or isn't JSON, is refused.
+  const untitled = planDiff(blankPlan, { ...blankPlan, tasks: [{ ...task, id: 'untitled', title: '' }] })
+  assert.equal((await post('/api/changes', untitled, cookie)).status, 400)
+  assert.equal((await fetch(url + '/api/changes', { method: 'POST', headers: cookie, body: '{}' })).status, 415)
+  assert.equal((await json(get('/api/plan', cookie))).version, 1)
+
+  // AI tools sign in with a token; their changes reach open windows with a message, and are logged per repo.
+  const token = { authorization: 'Bearer ' + cli('add-token', 'tester') }
+  assert.equal((await post('/agent', { tool: 'list_tasks' }, { authorization: 'Bearer wrong' })).status, 401)
+  const created = await json(post('/agent', { tool: 'create_task', args: { title: 'From Claude', repos: ['duskboard'] } }, token))
+  assert.equal(created.value.task.title, 'From Claude')
+  const live = await next()
+  assert.equal(live.message, 'Task created by AI')
+  // Each update says how many changes each repo's files don't show yet; marking them synced sends the count again.
+  assert.deepEqual(live.drift, { duskboard: 1 })
+  const { value: { changes } } = await json(post('/agent', { tool: 'repo_changes', args: { repo: 'duskboard' } }, token))
+  assert.deepEqual(changes.map((c: { summary: string }) => c.summary), ['Created in Inbox: To do, Medium'])
+  assert.deepEqual(await json(post('/agent', { tool: 'mark_synced', args: { ids: [changes[0].id] } }, token)), { value: { synced: 1 } })
+  assert.deepEqual(await next(), { drift: {} })
+  assert.deepEqual(await json(post('/agent', { tool: 'update_task', args: { id: 'nope' } }, token)),
+    { error: 'No task with id "nope". Use list_tasks to find it.' })
+
+  // A repo's new id moves its tasks and its waiting changes, and logs nothing new.
+  await post('/agent', { tool: 'update_task', args: { id: created.value.task.id, notes: 'Waiting on review' } }, token)
+  assert.equal((await next()).message, 'Task updated by AI')
+  assert.deepEqual(await json(post('/agent', { tool: 'rename_repo', args: { from: 'duskboard', to: 'github.com/example/duskboard' } }, token)),
+    { value: { from: 'duskboard', to: 'github.com/example/duskboard', renamed: 1 } })
+  const renamed = await next()
+  assert.equal(renamed.message, 'Repo renamed by AI')
+  assert.deepEqual(renamed.plan.tasks[0].repos, ['github.com/example/duskboard'])
+  const { value: { changes: moved } } = await json(post('/agent', { tool: 'repo_changes', args: {} }, token))
+  assert.deepEqual(moved.map((c: { repo: string; summary: string }) => [c.repo, c.summary]),
+    [['github.com/example/duskboard', 'Notes now: "Waiting on review"']])
+  assert.deepEqual(await json(post('/agent', { tool: 'rename_repo', args: { from: 'duskboard', to: 'x' } }, token)),
+    { error: 'No task lists the repo "duskboard".' })
+
+  // Signing out ends the session; a new password ends every session and token.
+  assert.equal((await post('/api/logout', {}, cookie)).status, 204)
+  assert.equal((await get('/api/plan', cookie)).status, 401)
+  cli('add-user', 'tester')
+  assert.equal((await post('/agent', { tool: 'list_tasks' }, token)).status, 401)
+
+  // The day's backup was made at start.
+  assert.deepEqual(await readdir(join(dir, 'backups')), [`duskboard-${dayKey()}.db`])
+})
+
+test('the first account is made with the setup code from the log, and signed-in people make AI tokens', async t => {
+  const { post, setupCode } = await start(t)
+  assert.ok(setupCode)
+  assert.deepEqual(await json(post('/api/token', {})), { error: 'Sign in first.', setup: true })
+  const account = { name: 'tester', password: 'twelve chars' }
+  assert.equal((await post('/api/setup', { ...account, code: 'guess' })).status, 403)
+  assert.equal((await post('/api/setup', { ...account, password: 'short', code: setupCode })).status, 400)
+  const setup = await post('/api/setup', { ...account, code: setupCode })
+  assert.equal(setup.status, 204)
+  const cookie = { cookie: setup.headers.get('set-cookie')!.split(';')[0] }
+  // Only once, and the account signs in like any other.
+  assert.equal((await post('/api/setup', { ...account, name: 'second', code: setupCode })).status, 409)
+  assert.deepEqual(await json(post('/api/token', {})), { error: 'Sign in first.' })
+  assert.equal((await post('/api/login', account)).status, 204)
+
+  const { token } = await json(post('/api/token', {}, cookie))
+  const bearer = { authorization: 'Bearer ' + token }
+  assert.ok((await json(post('/agent', { tool: 'list_tasks' }, bearer))).value)
+  // A token can't make more tokens.
+  assert.equal((await post('/api/token', {}, bearer)).status, 403)
+})
+
+test('a database from the desktop app opens on the server, with repos from task notes', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-server-'))
+  const db = new DatabaseSync(join(dir, 'test.db'))
+  db.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id TEXT PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, color TEXT NOT NULL);
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, position INTEGER NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL,
+      status TEXT NOT NULL, priority TEXT NOT NULL, date TEXT NOT NULL, date_kind TEXT NOT NULL, completed TEXT NOT NULL,
+      notes TEXT NOT NULL, items TEXT NOT NULL);
+    INSERT INTO settings VALUES ('user', 'Test');
+    INSERT INTO projects VALUES ('erp', 0, 'Harbor ERP', 'box', 'purple');
+    INSERT INTO tasks VALUES ('edi', 0, 'erp', 'Send the EDI run', 'To do', 'High', '', 'Deadline', '', 'HARBOR-WEB #11 · Send it.', '[]')`)
+  db.close()
+  const { get, post, signIn } = await start(t, dir)
+  const cookie = await signIn()
+  const board = parsePlan(JSON.stringify((await json(get('/api/plan', cookie))).plan))
+  assert.deepEqual(board.tasks[0].repos, ['HARBOR-WEB'])
+  assert.equal(board.projects[0].profile, 'work')
+  const moved = { ...board, tasks: [{ ...board.tasks[0], status: 'In progress' as const }] }
+  assert.equal((await post('/api/changes', planDiff(board, moved), cookie)).status, 200)
+  const saved = new DatabaseSync(join(dir, 'test.db'), { readOnly: true })
+  assert.deepEqual({ ...saved.prepare('SELECT status, repos FROM tasks').get() }, { status: 'In progress', repos: '["HARBOR-WEB"]' })
+  assert.deepEqual(saved.prepare('SELECT repo, summary FROM changes').all().map(r => ({ ...r })),
+    [{ repo: 'HARBOR-WEB', summary: 'Status: To do → In progress' }])
+  saved.close()
+})

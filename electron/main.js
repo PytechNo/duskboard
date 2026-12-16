@@ -1,0 +1,141 @@
+import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { fileURLToPath } from 'node:url'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
+import { localRepos } from './repos.js'
+import { planningFiles, syncTodos } from './todo.js'
+
+// One window is enough: opening Duskboard again brings it forward.
+if (!app.requestSingleInstanceLock()) process.exit(0)
+
+// The board lives on Duskboard's server (server/index.js). This window shows it, like a browser tab that stays signed in.
+// Its address, asked once, and the AI token from Settings are kept in this file, which the MCP server (mcp.js) reads too.
+const connection = path.join(app.getPath('userData'), 'connection.json')
+const saved = () => { try { return JSON.parse(readFileSync(connection, 'utf8')) } catch { return {} } }
+const save = change => writeFileSync(connection, JSON.stringify({ ...saved(), ...change }, null, 2))
+let server = process.env.DUSKBOARD_SERVER || saved().server
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+ipcMain.handle('set-server', (e, address) => {
+  if (!e.senderFrame.url.startsWith('data:')) throw new Error('Only the address page sets the address.')
+  const url = new URL(address)
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Use an http or https address.')
+  server = url.origin
+  save({ server })
+  win.loadURL(server)
+})
+// The Claude apps that can start mcp.js, each through the MCP servers in its own settings file. Claude Code counts as
+// installed once it has written its file, Claude Desktop once it has its folder.
+const mcp = path.join(here, 'mcp.js')
+const claudeApps = () => {
+  const desktop = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
+    : process.env.APPDATA || path.join(os.homedir(), '.config'), 'Claude', 'claude_desktop_config.json')
+  const code = path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json')
+  return [
+    { name: 'Claude Code', file: code, installed: existsSync(code), entry: { type: 'stdio', command: 'node', args: [mcp], env: {} } },
+    { name: 'Claude Desktop', file: desktop, installed: existsSync(path.dirname(desktop)), entry: { command: 'node', args: [mcp] } },
+  ]
+}
+// Adds or replaces only the duskboard server, keeping the rest of the file. A file that isn't valid JSON is left alone.
+function register({ name, file, entry }) {
+  const temp = file + '.duskboard'
+  try {
+    const settings = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('not a JSON object')
+    settings.mcpServers = { ...settings.mcpServers, duskboard: entry }
+    // Written beside it, then swapped in, so the app never reads a half-written file.
+    writeFileSync(temp, JSON.stringify(settings, null, 2))
+    renameSync(temp, file)
+    return true
+  } catch (error) {
+    rmSync(temp, { force: true })
+    console.error(`Could not add Duskboard to ${name} (${file}):`, error)
+    return false
+  }
+}
+// Settings → Connect AI assistants: a token the server just made for this computer, saved where mcp.js reads it, and
+// mcp.js added to each Claude app here. Returns the apps connected, and the command for any other AI app.
+ipcMain.handle('connect-ai', (e, token) => {
+  if (!server || new URL(e.senderFrame.url).origin !== new URL(server).origin || typeof token !== 'string') throw new Error('Only the board connects.')
+  save({ server, token })
+  const connected = claudeApps().filter(client => client.installed && register(client)).map(client => client.name)
+  return { connected, command: `node "${mcp}"` }
+})
+const ask = `<form style="font: 15px system-ui; padding: 24px; display: grid; gap: 12px; max-width: 440px">
+  <label>Duskboard's address<input name="address" type="url" required autofocus placeholder="https://duskboard.example.com"
+    style="display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 8px; font: inherit"></label>
+  <button style="justify-self: start; padding: 8px 16px; font: inherit">Open</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+  document.querySelector('form').onsubmit = e => {
+    e.preventDefault()
+    duskboard.setServer(e.target.address.value)
+      .catch(() => { document.getElementById('error').textContent = "Enter the board's address, such as https://duskboard.example.com." })
+  }
+</script>`
+
+// Dragging a task out of the board: it's written to a Markdown file, and the system drags that file into other apps.
+ipcMain.on('drag-task', (e, { task, project }) => {
+  try {
+    const dir = path.join(app.getPath('temp'), 'duskboard')
+    mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, taskFileName(task.title))
+    const repos = localRepos()
+    writeFileSync(file, taskMarkdown(task, project, repo => repos.get(repo) ?? 'not found on this computer'))
+    // A PNG, not icon.ico: macOS can't read .ico, and it refuses a drag with an empty image.
+    e.sender.startDrag({ file, icon: nativeImage.createFromPath(path.join(here, 'icon.png')).resize({ width: 32 }) })
+  } catch (error) { console.error('Could not drag the task out:', error) }
+})
+
+// Use the desktop window's sign-in to sync opted-in files every ten seconds.
+let stamp = ''
+let syncing = false
+setInterval(async () => {
+  if (!server || !win || win.isDestroyed() || syncing) return
+  syncing = true
+  try {
+    const address = server
+    const [session] = await win.webContents.session.cookies.get({ url: address, name: 'duskboard' })
+    if (!session) { stamp = ''; return }
+    const dirs = new Map()
+    for (const [name, dir] of localRepos()) dirs.set(dir, [...dirs.get(dir) ?? [], name])
+    const repos = [...dirs].map(([dir, names]) => ({ path: dir, names }))
+    const response = await fetch(new URL('/up', address), { signal: AbortSignal.timeout(10000), redirect: 'error' })
+    if (!response.ok) throw new Error(`Duskboard answered ${response.status}.`)
+    const { version } = await response.json()
+    const today = dayKey()
+    const now = JSON.stringify([address, session.value, version, today, repos.map(({ path: dir, names }) =>
+      [dir, names, ...planningFiles(dir).map(name => [name, statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs])])])
+    if (now === stamp) return
+    const { messages, failures } = await syncTodos({ address, cookie: `duskboard=${session.value}` }, repos, today)
+    for (const line of messages) console.log(line)
+    showSyncErrors(failures)
+    stamp = failures.length ? '' : now
+  } catch (error) {
+    stamp = ''
+    showSyncErrors([error.message])
+  } finally { syncing = false }
+}, 10e3).unref()
+
+function showSyncErrors(errors) {
+  if (win && !win.isDestroyed() && win.webContents.getURL().startsWith(new URL(server).origin + '/'))
+    win.webContents.send('repo-sync-errors', errors)
+}
+
+let win
+function open() {
+  win = new BrowserWindow({
+    width: 1440, height: 900, minWidth: 380, autoHideMenuBar: true, backgroundColor: '#ffffff',
+    icon: path.join(here, 'icon.ico'), webPreferences: { preload: path.join(here, 'preload.cjs') },
+  })
+  // The preload script's drag-out reaches only the server's own pages: no new windows, no other sites.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (e, url) => { if (!server || new URL(url).origin !== new URL(server).origin) e.preventDefault() })
+  win.loadURL(server || 'data:text/html,' + encodeURIComponent(ask))
+}
+app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus() })
+app.on('window-all-closed', () => app.quit())
+app.whenReady().then(open)
