@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderGit2, PanelLeft, Pencil, Plus, RefreshCw, SearchX, X } from 'lucide-react'
+import { Download, FolderGit2, PanelLeft, Pencil, Plus, RefreshCw, SearchX, X } from 'lucide-react'
 import {
   applyDiff, assignGroup, dayKey, groups, mergeChecklist, newTask, noFilters, offset, onBoard, orders, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus,
   storageKey, uid, visibleTasks, type Filters, type Group, type Order, type Plan, type PlanDiff, type Profile, type Project, type Scope, type Task, type View,
@@ -82,6 +82,9 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   // Per repo, the board changes its TODO.md or PLAN.md don't show yet, from the server.
   const [repoSyncErrors, setRepoSyncErrors] = useState<string[]>([])
   useEffect(() => window.duskboard?.onRepoSyncErrors?.(setRepoSyncErrors), [])
+  // The desktop app has downloaded a new version of itself: restarting installs it, and so does quitting.
+  const [update, setUpdate] = useState<{ version: string }>()
+  useEffect(() => window.duskboard?.onUpdateReady?.(setUpdate), [])
   const [drift, setDrift] = useState<Record<string, number>>({})
   const profile = plan.profiles.find(f => f.id === profileId) ?? plan.profiles[0]
   const board = profileBoard(plan, profile.id)
@@ -329,6 +332,9 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
           group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
         {newBuild && <p className="drift" role="status"><RefreshCw size={15} />A new version of Duskboard is ready.
           <button className="text-btn" onClick={reload}>Reload</button></p>}
+        {update && <p className="drift" role="status" title="Restart the desktop app to install it, or it installs when you quit.">
+          <Download size={15} />Duskboard {update.version} is ready to install.
+          <button className="text-btn" onClick={() => window.duskboard?.restartToUpdate?.()}>Restart</button></p>}
         {repoSyncErrors.length > 0 && <p className="drift" role="status" title={repoSyncErrors.join('\n')}>
           <FolderGit2 size={15} />Planning file sync needs attention. {repoSyncErrors[0]}</p>}
         {behind.length > 0 && <p className="drift" title={"Board changes these repositories' files don't show yet. The desktop " +

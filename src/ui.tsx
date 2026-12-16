@@ -27,10 +27,13 @@ export function ProjectTag({ project }: { project: Project }) {
 
 declare global {
   // Set by the desktop app's preload script. connectAI gives the Claude apps it set up and the command for other AI
-  // apps; desktop apps from before that give nothing.
+  // apps; desktop apps from before that give nothing. onUpdateReady calls back once an installed app has downloaded
+  // a new version, which restartToUpdate installs.
   interface Window { duskboard?: { dragTask: (task: Task, project: string) => void
     onRepoSyncErrors?: (callback: (errors: string[]) => void) => () => void
-    connectAI: (token: string) => Promise<AIConnection | undefined> } }
+    connectAI: (token: string) => Promise<AIConnection | undefined>
+    onUpdateReady?: (callback: (update: { version: string }) => void) => () => void
+    restartToUpdate?: () => Promise<void> } }
 }
 export type AIConnection = { connected: string[]; command: string }
 // What Settings says once Connect AI assistants has run.

@@ -96,8 +96,23 @@ It prints a new password. Resetting a password signs that account out everywhere
 ## The desktop app
 
 The desktop app opens your server's board in its own window, lets you drag tasks out as Markdown files, and keeps the
-planning blocks in your local repos in step while it's open. It runs from a checkout of this repo, on Windows, macOS
-and Linux, with Node.js 24:
+planning blocks in your local repos in step while it's open.
+
+Download it from the [latest release](https://github.com/PytechNo/duskboard/releases/latest):
+
+- **Windows:** `Duskboard-Setup-<version>.exe`. It installs for your account, with no administrator prompt.
+- **macOS:** the `.dmg`, `arm64` for Apple silicon or `x64` for an Intel Mac.
+- **Linux:** `Duskboard-x86_64.AppImage`. Make it executable, then run it.
+
+It asks for your server's address once. It looks for repos in `Documents/GitHub` in your home folder. To look
+elsewhere, set `DUSKBOARD_REPOS` to one or more folders, joined like `PATH`.
+
+**Updates.** The board comes from your server, so updating the server updates the board in the app too. The app
+around it updates itself. It checks for a new version when it opens and every four hours, and downloads it in the
+background. Then the board says the new version is ready to install, with a **Restart** button. Restart then, or the
+update installs when you quit. A Mac installs updates only to a release that was signed and notarized.
+
+**From a checkout**, to work on the app, or on a computer without a release build. You need Node.js 24:
 
 ```sh
 git clone https://github.com/PytechNo/duskboard.git
@@ -106,16 +121,18 @@ npm ci
 npm start
 ```
 
-It asks for your server's address once. For a Start menu and Desktop shortcut on Windows, run
-`electron/shortcuts.ps1`. For a Dock app on macOS, run `electron/mac-app.sh`.
-
-It looks for repos in `Documents/GitHub` in your home folder. To look elsewhere, set `DUSKBOARD_REPOS` to one or more
-folders, joined like `PATH`.
+This copy doesn't update itself. To update it, run `git pull` and restart the app. For Start menu and Desktop
+shortcuts on Windows, run `electron/shortcuts.ps1`. For a Dock app on macOS, run `electron/mac-app.sh`. Both copies
+share their settings and sign-in, and only one runs at a time. Installing a release replaces these shortcuts.
+`npm run dist` builds the installers for your own system into `out/installers`. How to release them is in
+[CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
 ## Connect your AI assistants
 
 **From the desktop app:** Settings → **Connect AI assistants**. It creates a token on your server and adds the
-`duskboard` MCP server to Claude Code and Claude Desktop, keeping the rest of their settings.
+`duskboard` MCP server to Claude Code and Claude Desktop, keeping the rest of their settings. An installed app runs the
+MCP server with its own executable, so you don't need Node. On Windows, installing an update stops any MCP server
+that is running. In Claude Code, `/mcp` reconnects it.
 
 **By hand**, for another MCP client or a computer without the desktop app:
 
@@ -128,6 +145,10 @@ folders, joined like `PATH`.
    claude mcp add duskboard -e DUSKBOARD_SERVER=https://board.example.com -e DUSKBOARD_TOKEN=<token> \
      -- node /path/to/duskboard/electron/mcp.js
    ```
+
+   With the desktop app installed, you can use it instead of a checkout and Node. Run the app's executable with
+   `ELECTRON_RUN_AS_NODE=1` set, on `resources/app.asar.unpacked/mcp.mjs` in its install folder. When it finds no
+   Claude app, Settings → **Connect AI assistants** gives the full command for this computer.
 
 A new session then has the board's tools. When it's started inside a repo, new tasks link to that repo by default.
 

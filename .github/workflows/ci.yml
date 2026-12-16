@@ -23,6 +23,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
       - run: npm run build
       - run: npm test
+      # The desktop app's shell, bundled as the installers pack it.
+      - run: node electron/build.mjs
 
   image:
     runs-on: ubuntu-latest
