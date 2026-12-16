@@ -189,7 +189,7 @@ test('the desktop app offers a restart once it has downloaded a new version of i
       restartToUpdate: async () => { state.restarts++ } }
   })
   await page.reload()
-  const restart = page.getByRole('button', { name: 'Restart', exact: true })
+  const restart = page.getByRole('button', { name: 'Restart to update', exact: true })
   await expect(page.getByRole('heading', { name: 'All tasks' })).toBeVisible()
   await expect(restart).toHaveCount(0)
   await page.evaluate(() => (window as unknown as { updateReady: (update: { version: string }) => void }).updateReady({ version: '0.2.0' }))

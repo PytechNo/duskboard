@@ -91,7 +91,7 @@ test('a window open across a deploy loads the new page while nobody is looking, 
   }
   await page.route(server.url + '/', older)
   await signIn(page)
-  // Someone using the window gets a Reload button: it doesn't reload under their hands.
+  // Someone using the window gets a Reload to update button beside search: it doesn't reload under their hands.
   const ready = page.getByRole('status').filter({ hasText: 'A new version of Duskboard is ready.' })
   await expect(ready).toBeVisible()
   await page.getByRole('navigation', { name: 'Tasks and projects' }).getByRole('button', { name: /Today/ }).click()
@@ -127,7 +127,7 @@ test('a window open across a deploy loads the new page while nobody is looking, 
 
   // Once the new page comes through, Reload brings it, with nothing more to offer.
   await page.unroute(server.url + '/', older)
-  await ready.getByRole('button', { name: 'Reload' }).click()
+  await ready.getByRole('button', { name: 'Reload to update', exact: true }).click()
   await expect.poll(settled).toBe(true)
   await sameView()
   await expect(ready).toHaveCount(0)

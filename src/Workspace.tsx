@@ -310,6 +310,16 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  // One button beside search for a new version: restarting the desktop app installs its update and loads the new page
+  // too, so a downloaded update takes the place of a new page.
+  const ready = update ? {
+    text: `Duskboard ${update.version} is ready to install.`, hint: 'Restart to install it now, or it installs when you quit.',
+    label: 'Restart to update', icon: <Download size={16} />, act: () => { void window.duskboard?.restartToUpdate?.() },
+  } : newBuild ? {
+    text: 'A new version of Duskboard is ready.', hint: 'Reload to use it.',
+    label: 'Reload to update', icon: <RefreshCw size={16} />, act: reload,
+  } : undefined
+
   return <div className="app">
     {sidebar && <>
       <button className="mobile-shade" onClick={() => setSidebar(false)} aria-label="Close navigation" />
@@ -330,17 +340,15 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
           {preview ? <h2 className="trim preview-title">{project?.name ?? scope}</h2> : <h1 className="trim">{project?.name ?? scope}</h1>}
           {project && <button className="icon-btn" aria-label="Edit project" onClick={() => editProject(project)}><Pencil size={16} /></button>}
           <div className="end actions">
+            {ready && <span className="update" role="status"><span className="sr-only">{ready.text}</span>
+              <button className="update-btn" onClick={ready.act} aria-label={ready.label} title={ready.text + ' ' + ready.hint}>
+                {ready.icon}<span>{ready.label}</span></button></span>}
             <SearchBox search={search} setSearch={setSearch} />
             <button className="btn primary new-task" disabled={hosted?.readOnly} onClick={() => add()} title="New task (N)" aria-label="New task"><Plus size={18} /><span>New task</span></button>
           </div>
         </div>
         <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
           group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
-        {newBuild && <p className="drift" role="status"><RefreshCw size={15} />A new version of Duskboard is ready.
-          <button className="text-btn" onClick={reload}>Reload</button></p>}
-        {update && <p className="drift" role="status" title="Restart the desktop app to install it, or it installs when you quit.">
-          <Download size={15} />Duskboard {update.version} is ready to install.
-          <button className="text-btn" onClick={() => window.duskboard?.restartToUpdate?.()}>Restart</button></p>}
         {repoSyncErrors.length > 0 && <p className="drift" role="status" title={repoSyncErrors.join('\n')}>
           <FolderGit2 size={15} />Planning file sync needs attention. {repoSyncErrors[0]}</p>}
         {behind.length > 0 && <p className="drift" title={"Board changes these repositories' files don't show yet. The desktop " +
