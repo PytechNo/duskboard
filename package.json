@@ -1,7 +1,7 @@
 {
   "name": "duskboard",
   "productName": "Duskboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One task board across every repo, kept in step with each repo's TODO.md and your AI agents",
   "main": "electron/main.js",
   "scripts": {
