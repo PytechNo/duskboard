@@ -6,6 +6,7 @@ import path from 'node:path'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
 import { localRepos } from './repos.js'
 import { planningFiles, syncTodos } from './todo.js'
+import { keepUpdated } from './updates.js'
 
 // One window is enough: opening Duskboard again brings it forward.
 if (!app.requestSingleInstanceLock()) process.exit(0)
@@ -26,16 +27,31 @@ ipcMain.handle('set-server', (e, address) => {
   save({ server })
   win.loadURL(server)
 })
-// The Claude apps that can start mcp.js, each through the MCP servers in its own settings file. Claude Code counts as
+// How AI apps start the MCP server. From a checkout: Node, on electron/mcp.js. Installed: the app's own executable,
+// acting as Node, so Node needn't be installed, on the bundled mcp.mjs (electron/build.mjs), unpacked from app.asar
+// for other programs to read. An AppImage is mounted somewhere new each time it runs, so it is started through the
+// AppImage file, on a copy in the settings folder that each launch refreshes.
+const mcp = (() => {
+  if (!app.isPackaged) return { command: 'node', args: [path.join(here, 'mcp.js')], env: {} }
+  const env = { ELECTRON_RUN_AS_NODE: '1' }
+  const unpacked = path.join(here, 'mcp.mjs').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
+  if (!process.env.APPIMAGE) return { command: process.execPath, args: [unpacked], env }
+  const copy = path.join(app.getPath('userData'), 'mcp.mjs')
+  try { mkdirSync(path.dirname(copy), { recursive: true }); writeFileSync(copy, readFileSync(unpacked)) }
+  catch (error) { console.error('Could not copy the MCP server:', error) }
+  return { command: process.env.APPIMAGE, args: [copy], env }
+})()
+// The Claude apps that can start it, each through the MCP servers in its own settings file. Claude Code counts as
 // installed once it has written its file, Claude Desktop once it has its folder.
-const mcp = path.join(here, 'mcp.js')
 const claudeApps = () => {
   const desktop = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
     : process.env.APPDATA || path.join(os.homedir(), '.config'), 'Claude', 'claude_desktop_config.json')
   const code = path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json')
+  const { command, args, env } = mcp
   return [
-    { name: 'Claude Code', file: code, installed: existsSync(code), entry: { type: 'stdio', command: 'node', args: [mcp], env: {} } },
-    { name: 'Claude Desktop', file: desktop, installed: existsSync(path.dirname(desktop)), entry: { command: 'node', args: [mcp] } },
+    { name: 'Claude Code', file: code, installed: existsSync(code), entry: { type: 'stdio', command, args, env } },
+    { name: 'Claude Desktop', file: desktop, installed: existsSync(path.dirname(desktop)),
+      entry: { command, args, ...Object.keys(env).length && { env } } },
   ]
 }
 // Adds or replaces only the duskboard server, keeping the rest of the file. A file that isn't valid JSON is left alone.
@@ -61,7 +77,9 @@ ipcMain.handle('connect-ai', (e, token) => {
   if (!server || new URL(e.senderFrame.url).origin !== new URL(server).origin || typeof token !== 'string') throw new Error('Only the board connects.')
   save({ server, token })
   const connected = claudeApps().filter(client => client.installed && register(client)).map(client => client.name)
-  return { connected, command: `node "${mcp}"` }
+  const variables = Object.entries(mcp.env).map(([name, value]) => `${name}=${value}`)
+  const command = [mcp.command, ...mcp.args].map(part => part === 'node' ? part : `"${part}"`).join(' ')
+  return { connected, command: command + (variables.length ? `, with the environment variable ${variables.join(', ')}` : '') }
 })
 const ask = `<form style="font: 15px system-ui; padding: 24px; display: grid; gap: 12px; max-width: 440px">
   <label>Duskboard's address<input name="address" type="url" required autofocus placeholder="https://duskboard.example.com"
@@ -138,4 +156,4 @@ function open() {
 }
 app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus() })
 app.on('window-all-closed', () => app.quit())
-app.whenReady().then(open)
+app.whenReady().then(() => { open(); keepUpdated(() => win) })

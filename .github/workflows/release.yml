@@ -1,6 +1,8 @@
-name: Release image
+name: Release
 
-# A tag such as v0.1.0 publishes ghcr.io/<owner>/duskboard:0.1.0, :0.1 and :latest, for amd64 and arm64.
+# A tag such as v0.1.0 publishes ghcr.io/<owner>/duskboard:0.1.0, :0.1 and :latest, for amd64 and arm64, and the
+# desktop app's installers on the GitHub release v0.1.0, with the latest*.yml files installed apps update from. Bump
+# the version in package.json first: the tag has to match it.
 on:
   push:
     tags: ['v*']
@@ -40,3 +42,87 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The release starts as a draft, so installed apps don't see it until every platform has uploaded its files.
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version. Tag v$version, or change the version first."
+            exit 1
+          fi
+      # A draft made by hand beforehand, with its own notes, is used as it is. electron-builder uploads only to a
+      # draft, so a release already published for this tag stops the run here rather than going without installers.
+      - name: Draft the release
+        run: |
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::The release $GITHUB_REF_NAME is already published. Tag a new version, or make it a draft again."
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Duskboard $GITHUB_REF_NAME" --generate-notes
+          fi
+
+  desktop:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Signing. Each secret is optional: without it the build is unsigned, and still published.
+      # - macOS: MAC_CSC_LINK, a base64 .p12 of a "Developer ID Application" certificate, and MAC_CSC_KEY_PASSWORD.
+      #   For notarizing, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. Macs only install updates to an app
+      #   that is signed and notarized like this.
+      # - Windows: WIN_CSC_LINK, a base64 .pfx of a code-signing certificate, and WIN_CSC_KEY_PASSWORD. Unsigned, the
+      #   installer and updates still work, but SmartScreen warns about the first download.
+      # Only those set are passed on: electron-builder takes an empty CSC_LINK as a certificate, and fails.
+      - name: Signing
+        shell: bash
+        env:
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            if [ -n "${!name}" ]; then
+              delimiter="EOF_$RANDOM$RANDOM"
+              printf '%s<<%s\n%s\n%s\n' "$name" "$delimiter" "${!name}" "$delimiter" >> "$GITHUB_ENV"
+              echo "$name is set"
+            fi
+          done
+      - run: npm run dist -- --publish always
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
