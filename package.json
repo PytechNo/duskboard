@@ -1,7 +1,7 @@
 {
   "name": "duskboard",
   "productName": "Duskboard",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "One task board across every repo, kept in step with each repo's TODO.md and your AI agents",
   "main": "electron/main.js",
   "scripts": {
@@ -23,7 +23,9 @@
   },
   "homepage": "https://github.com/PytechNo/duskboard#readme",
   "type": "module",
-  "workspaces": ["server"],
+  "workspaces": [
+    "server"
+  ],
   "private": true,
   "license": "AGPL-3.0-only",
   "dependencies": {
