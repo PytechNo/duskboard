@@ -1,0 +1,122 @@
+# Using Duskboard
+
+How the board works day to day. To install it, see the [README](../README.md).
+
+## Working with tasks
+
+- Select **All tasks** or a project in the sidebar. Use **Board**, **List** or **Calendar** to change the view.
+- **Profiles** are separate boards, such as Work and Personal, each with its own projects. Switch, rename or add them
+  from the menu at the top of the sidebar. A new profile starts with an Inbox project. A profile can be deleted once its
+  projects have no tasks. AI assistants see every profile.
+- Click **New task** or press **N**. Click a task title to edit its project, priority, notes, date and checklist. Use
+  the **+** by Projects to add a project.
+- Drag cards between columns, or use the **…** menu to change status. **Group by** changes what dragging does: moving a
+  card between project columns reassigns it. Choose **Sort by → Manual** to reorder cards within a column.
+- Press **/** to search task titles, projects, notes and checklist items within the current view. **Filter** combines
+  project, priority, status and date. Select **All tasks** to clear the search and filters across projects.
+- **Repos** lists the repositories a task concerns by id, separated by commas (for example
+  `github.com/you/app, github.com/you/site`), or by folder name for a repo without a remote. Cards show each one's last
+  part, with the full ids on hover, and search includes them.
+- Choose **Deadline** for a due date or **Planned** for a day you want to work on the task. **Today** and **Upcoming**
+  show unfinished tasks with either date type. Only unfinished tasks past a deadline appear in **Overdue**.
+- Boards and lists show finished tasks for 14 days after they're done. Older ones are kept, in **Completed**, the
+  calendar and search results.
+- **Sign out** is under the gear → **Settings**. After five wrong passwords for one name, that name is blocked for
+  15 minutes.
+
+Two people editing at once keep each other's work, because each change sends only what it did. If both change the same
+field at the same moment, the later one wins. When the server can't be reached, the board says so and undoes the change
+on screen rather than losing it later.
+
+## The desktop app
+
+The desktop app is a window on your server's board. The first time, it asks for the board's address
+(`DUSKBOARD_SERVER`, when set, comes first), then signs in and stays signed in. Only one window runs at a time.
+
+To hand a task to another app, drag the file icon on its card (it appears on hover) or in the task editor. It drops as
+a Markdown file named after the task, with its project, status, priority, date, repos and their folders on this
+computer, notes, checklist and id, so an AI chat can read it and update the task through the MCP tools. A drop in a file
+manager saves the file.
+
+While you're signed in and the app is open, it syncs each opted-in repository's planning block on this computer: see
+[Keeping repos in step with the board](#keeping-repos-in-step-with-the-board).
+
+## AI assistants (MCP)
+
+`electron/mcp.js` is an MCP server. It lets Claude, or any other MCP client, list, create, update, close and delete
+tasks. It works through the server with a token, even when no board is open: changes appear on every open board at
+once, with an **Undo** notice.
+
+**Connect AI assistants**, in the desktop app's Settings, saves the board's address and a new token in the app's folder
+(`connection.json` in `%APPDATA%\Duskboard` on Windows, `~/Library/Application Support/Duskboard` on macOS,
+`~/.config/Duskboard` on Linux), where `mcp.js` reads them at each call. It also adds `mcp.js` as the `duskboard` MCP
+server to each Claude app it finds, changing nothing else in their settings: Claude Code (`~/.claude.json`, once Claude
+Code has run) and Claude Desktop (`claude_desktop_config.json`). New Claude Code sessions then have the tools; Claude
+Desktop needs a restart. Clicking again makes a new token and adds the server again, for example after moving the
+checkout. `DUSKBOARD_SERVER` and `DUSKBOARD_TOKEN`, when set, come first.
+
+The tools:
+
+- **list_tasks**: projects (with their profile and the repos their tasks use) and unfinished tasks across every
+  profile, optionally for one project or status.
+- **create_task**: title, plus optional project (name or id), status, priority, date, date type, notes, checklist and
+  repos. In a session inside a repository, repos defaults to that repository. Without a project, the task joins the
+  project of other tasks on the same repos, else the first project of the token's profile. Duskboard adds it to each
+  opted-in repo's planning block.
+- **update_task**: changes only the fields given. Status **Done** closes the task.
+- **delete_task**: removes a task. Undo in the app brings it back.
+- **create_project**: name, plus optional profile (name or id, by default the token's), icon and color from the app's
+  lists.
+- **update_project**: renames a project or changes its icon or color; only the fields given change. A profile can't
+  have two projects with the same name.
+- **repo_changes**: the task changes a repository's files may not show yet, for one repo or all of them. Duskboard
+  acknowledges changes after syncing the repo's block.
+- **mark_synced**: marks those changes as handled.
+- **rename_repo**: gives a repository a new id on every task and in its change log, for example after it was renamed or
+  moved to another owner.
+
+A repository is named by its git remote, lowercased, without the scheme, credentials, port or `.git`:
+`github.com/owner/name`, whether it was cloned over HTTPS or SSH. So the same repo matches on every computer and for
+everyone, whatever its folder is called. A repo without a remote goes by its folder name. Every result maps each repo it
+mentions to its local folder and the Markdown files at its top level (`TODO.md`, `PLAN.md` and so on), so a session
+knows where to read. `mcp.js` finds them in the session's own repository, worktrees included, and in the folders inside
+`Documents/GitHub` in your home folder. Set `DUSKBOARD_REPOS` to look in other folders instead, several joined like
+`PATH`. A repo it can't find is marked missing.
+
+## Keeping repos in step with the board
+
+To opt in, add these two lines where you want the board's tasks, in either `TODO.md` or `PLAN.md` at the repository
+root. Duskboard also recognizes names such as `todo.md` and keeps the spelling on disk.
+
+```markdown
+<!-- duskboard:start -->
+<!-- duskboard:end -->
+```
+
+Use one file per repository. If both files have markers, sync pauses for that repo until you remove one pair. Duskboard
+leaves repositories without markers alone, and keeps everything outside the block. AI sessions are told to add the
+markers to `TODO.md` in a repository that has tasks but no block. Move the entire block, including its task comments,
+if you switch files.
+
+The block shows unfinished tasks and those finished in the last 14 days. Edit task titles, statuses and checklist items
+in the block to update the board; create new tasks on the board. The comments store the last synced values for a
+three-way merge. Changes to different fields and checklist items merge. When edits conflict on the same field, the
+board's value stays and the file's value is recorded in a conflict note.
+
+Repeated checklist labels are matched in order: ticking the second "Review" updates the second "Review" on the board.
+If the planning file contains Git conflict markers, or Git lists it as unmerged, Duskboard pauses sync for that repo.
+Resolve the conflict and stage the file to resume.
+
+The signed-in desktop app checks for changes every ten seconds while it's open. It shows sync failures on the board
+and retries on the next check. The MCP server syncs its session's own checkout when it starts and after each tool call.
+You decide when to commit planning file changes.
+
+The board's drift count tracks pending changes for each repository. A sync acknowledges the changes reflected in the
+block. Repos without a block can still use **repo_changes** and **mark_synced** to handle changes by hand.
+
+## Without a server
+
+`npm run build` also makes `site/index.html`, a single file with the landing page, a demo and a board that keeps its
+tasks in that browser. It doesn't sync with a server, repo files or other devices. Use the gear beside your name and
+choose **Export backup** before moving the file, changing browsers or clearing browser data; **Import** in another
+board replaces that whole board with the backup. A backup imported into a server's board moves it there.
