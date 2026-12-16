@@ -60,7 +60,7 @@ function TaskInfo({ task, list = false }: { task: Task; list?: boolean }) {
   </Choice>
   // Cards show each repo's last part (duskboard for github.com/owner/duskboard); the full ids are in the tooltip.
   const repos = task.repos.length > 0 && <span className="repos" title={'Repositories: ' + task.repos.join(', ')}>
-    <FolderGit2 size={15} />{task.repos.map(r => r.split('/').pop()).join(', ')}</span>
+    <FolderGit2 size={15} /><span>{task.repos.map(r => r.split('/').pop()).join(', ')}</span></span>
   const steps = task.items.length > 0 && <button className="step-count" title="Edit checklist" onClick={() => edit(task)}>
     <ListChecks size={16} />{task.items.filter(i => i.checked).length}/{task.items.length}
   </button>

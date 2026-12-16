@@ -217,6 +217,11 @@ svg:is(.purple,.orange,.blue,.pink,.teal,.indigo,.green,.gray) { color: var(--in
 .card :is(.more, .card-meta button) { position: relative; z-index: 1; }
 .card-meta { flex-wrap: wrap; gap: 9px clamp(10px, 1.1vw, 18px); color: var(--muted); font-size: 12.5px; min-height: 20px; }
 .priority, .completed-date, .repos { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; font-weight: 500; }
+/* Every card's footer has the same shape: priority, date and the checklist count on the first line, and the repos on a
+   line of their own below, cut short with an ellipsis rather than wrapping (the full ids are in the tooltip). */
+.card-meta .repos { order: 1; flex: 0 0 100%; min-width: 0; }
+.card-meta .repos svg { flex-shrink: 0; }
+.card-meta .repos span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .priority.urgent { color: #ce3440; }
 .priority.high { color: #bb5810; }
 .priority.high svg { color: #e67c2a; }
