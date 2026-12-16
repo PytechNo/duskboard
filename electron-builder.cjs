@@ -1,7 +1,10 @@
 // The desktop app's installers: npm run dist. Only the shell is packed, bundled into out/app by electron/build.mjs;
 // the board itself comes from the server. Signing comes from environment variables, so a build without them works
 // but is unsigned (see "Signing" in .github/workflows/release.yml).
-export default {
+// .cjs, not .js: npm runs scripts with cmd.exe on Windows, which looks for a command in the current folder first and
+// counts .js as a program (PATHEXT). An electron-builder.js here was run by Windows Script Host in place of
+// electron-builder, which then built nothing, said nothing and exited 0.
+module.exports = {
   appId: 'io.github.pytechno.duskboard',
   productName: 'Duskboard',
   directories: { app: 'out/app', output: 'out/installers', buildResources: 'electron' },

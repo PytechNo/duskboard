@@ -46,7 +46,7 @@ npm run test:browser  # Playwright: the board, landing page, server and desktop 
 | `electron/main.js` | The desktop app: opens the server's page and syncs planning blocks in local repos |
 | `electron/updates.js` | The installed desktop app updating itself from its download address |
 | `electron/mcp.js` | The MCP server that gives Claude Code and other AI assistants the board's tools |
-| `electron/build.mjs`, `electron-builder.js` | Bundling the desktop app's shell into `out/app`, and packing it into installers |
+| `electron/build.mjs`, `electron-builder.cjs` | Bundling the desktop app's shell into `out/app`, and packing it into installers |
 | `tests/` | `*.test.ts` run with `node --test`; `*.spec.ts` run with Playwright |
 
 ## Releasing
@@ -106,7 +106,7 @@ unsigned.
 - **Windows:** unsigned, the installer and its updates work, but SmartScreen warns about the download until it is
   signed, and for a while after with a new certificate. Code-signing certificates now come on hardware tokens or
   through cloud signing services. To sign that way, add `win.azureSignOptions` (Azure Trusted Signing) or a custom
-  `win.sign` to `electron-builder.js`, in place of the two secrets.
+  `win.sign` to `electron-builder.cjs`, in place of the two secrets.
 
 Keep the `RunAsNode` Electron fuse on, its default: AI apps start the installed app's MCP server with
 `ELECTRON_RUN_AS_NODE=1`.

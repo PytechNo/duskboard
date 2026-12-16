@@ -125,9 +125,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DUSKBOARD_UPDATE_URL: ${{ vars.DUSKBOARD_UPDATE_URL }}
         run: |
-          [ -n "$DUSKBOARD_UPDATE_URL" ] || echo "::warning::DUSKBOARD_UPDATE_URL isn't set, so these installers don't update themselves."
           cd out/installers
           shopt -s nullglob
+          # electron-builder has exited 0 having built nothing (see the top of electron-builder.cjs): stop the release
+          # here rather than publish it without this platform.
+          installers=(*.exe *.dmg *.AppImage)
+          if [ ${#installers[@]} -eq 0 ]; then
+            echo "::error::electron-builder made no installer on $RUNNER_OS."
+            exit 1
+          fi
+          if [ -z "$DUSKBOARD_UPDATE_URL" ]; then
+            echo "::warning::DUSKBOARD_UPDATE_URL isn't set, so these installers don't update themselves."
+          elif [ -z "$(echo latest*.yml)" ]; then
+            echo "::error::No latest*.yml on $RUNNER_OS, so installed apps would never find this version."
+            exit 1
+          fi
           gh release upload "$GITHUB_REF_NAME" *.exe *.dmg *.zip *.AppImage *.blockmap latest*.yml --clobber
 
   # Every platform is built. Their files go to the download address, installers first and the latest*.yml files last,

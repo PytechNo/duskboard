@@ -1,4 +1,4 @@
-// Bundles the desktop app's shell into out/app, which electron-builder packs (electron-builder.js). From a checkout,
+// Bundles the desktop app's shell into out/app, which electron-builder packs (electron-builder.cjs). From a checkout,
 // Electron runs electron/main.js as it is: its Node strips the types from src/*.ts. The installed app gets three
 // bundled files instead, so it carries no node_modules or sources, and mcp.mjs runs on its own outside app.asar.
 import { build } from 'esbuild'

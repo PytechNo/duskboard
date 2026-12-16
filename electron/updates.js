@@ -21,7 +21,7 @@ export function keepUpdated(window) {
     autoUpdater.quitAndInstall(true, true)
   })
   if (!app.isPackaged) return
-  // The address comes in app-update.yml, which a build only has when DUSKBOARD_UPDATE_URL was set (electron-builder.js).
+  // The address comes in app-update.yml, which a build only has when DUSKBOARD_UPDATE_URL was set (electron-builder.cjs).
   if (!existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
     console.log('This copy of Duskboard was built without a download address, so it does not update itself.')
     return
