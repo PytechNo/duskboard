@@ -44,7 +44,7 @@ npm run test:browser  # Playwright: the board, landing page, server and desktop 
 | `src/*.tsx` | The web app, used by the browser, the server and the desktop app |
 | `server/` | The server: SQLite (`node:sqlite`), sign-in, live updates (SSE), the AI endpoint and backups |
 | `electron/main.js` | The desktop app: opens the server's page and syncs planning blocks in local repos |
-| `electron/updates.js` | The installed desktop app updating itself from GitHub releases |
+| `electron/updates.js` | The installed desktop app updating itself from its download address |
 | `electron/mcp.js` | The MCP server that gives Claude Code and other AI assistants the board's tools |
 | `electron/build.mjs`, `electron-builder.js` | Bundling the desktop app's shell into `out/app`, and packing it into installers |
 | `tests/` | `*.test.ts` run with `node --test`; `*.spec.ts` run with Playwright |
@@ -55,14 +55,40 @@ npm run test:browser  # Playwright: the board, landing page, server and desktop 
 2. Tag the commit `v<version>`, such as `v0.2.0`, and push the tag.
 
 `.github/workflows/release.yml` then publishes the server's image to GitHub Packages. It also builds the desktop app
-on Windows, macOS and Linux. Each upload goes to a draft GitHub release for the tag: the installers, and the
-`latest.yml`, `latest-mac.yml` and `latest-linux.yml` files that installed apps check. Once every platform has
-uploaded, the workflow publishes the release, and installed apps pick it up within four hours. The release notes are
-generated from the commits. To write them yourself, create a draft release for the tag before you push it. The
-workflow uses that draft as it is.
+on Windows, macOS and Linux, and adds each platform's files to a draft GitHub release for the tag: the installers, and
+the `latest.yml`, `latest-mac.yml` and `latest-linux.yml` files that name them. Once every platform is built, the
+workflow copies the files to the download address, installers first and the `latest*.yml` files last, and publishes
+the release. Installed apps pick up the new version within four hours. If any platform fails, nothing reaches the
+download address. The release notes are generated from the commits. To write them yourself, create a draft release
+for the tag before you push it. The workflow uses that draft as it is.
 
-Installed apps read releases without signing in to GitHub, so updates reach them only while this repository, or
-whichever repository `publish` in `electron-builder.js` names, is public.
+### The download address
+
+Installed apps look for updates at one public address, the same for every copy, whichever server it connects to:
+your hosted service or a self-hosted one. The address is built into each copy, so choose one you'll keep, on your own
+domain, such as `https://download.example.com/desktop`. Behind it can be any S3-compatible storage: Cloudflare R2,
+which charges nothing for downloads, AWS S3, Backblaze B2. The repository and its releases can stay private.
+
+Set these under the repository's **Settings → Secrets and variables → Actions**:
+
+| Name | Kind | What it is |
+|---|---|---|
+| `DUSKBOARD_UPDATE_URL` | Variable | The public address, such as `https://download.example.com/desktop` |
+| `UPDATES_S3_TARGET` | Variable | The bucket and folder behind it, such as `s3://downloads/desktop` |
+| `UPDATES_S3_ENDPOINT` | Variable | The storage's S3 endpoint, such as `https://<account id>.r2.cloudflarestorage.com` for R2. None for AWS S3 |
+| `UPDATES_S3_REGION` | Variable | The bucket's region. Leave it out for R2, which uses `auto` |
+| `UPDATES_ACCESS_KEY_ID`, `UPDATES_SECRET_ACCESS_KEY` | Secrets | A key that can write to that bucket, and nothing else |
+
+With Cloudflare R2: create a bucket, connect your domain to it under the bucket's **Settings → Custom Domains**, and
+create an R2 API token with **Object Read & Write** on that bucket only. The token's access key ID and secret are the
+two secrets.
+
+Without `DUSKBOARD_UPDATE_URL`, the installers are built and published but don't update themselves. Without
+`UPDATES_S3_TARGET`, nothing is uploaded: the files are only on the GitHub release. That's enough for a public fork,
+whose `DUSKBOARD_UPDATE_URL` can be `https://github.com/<owner>/<repo>/releases/latest/download`.
+
+The first copy of a new address has to be installed by hand. Copies built without it, or for another address, don't
+look there.
 
 ### Signing
 

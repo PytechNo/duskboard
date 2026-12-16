@@ -1,8 +1,9 @@
 name: Release
 
 # A tag such as v0.1.0 publishes ghcr.io/<owner>/duskboard:0.1.0, :0.1 and :latest, for amd64 and arm64, and the
-# desktop app's installers on the GitHub release v0.1.0, with the latest*.yml files installed apps update from. Bump
-# the version in package.json first: the tag has to match it.
+# desktop app's installers on the GitHub release v0.1.0. Once every platform is built, they also go to the download
+# address installed apps update from, with the latest*.yml files naming them (see "Releasing" in CONTRIBUTING.md).
+# Bump the version in package.json first: the tag has to match it.
 on:
   push:
     tags: ['v*']
@@ -43,7 +44,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # The release starts as a draft, so installed apps don't see it until every platform has uploaded its files.
+  # The release starts as a draft, which collects every platform's files before any of them reach installed apps.
   draft:
     runs-on: ubuntu-latest
     permissions:
@@ -59,8 +60,8 @@ jobs:
             echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version. Tag v$version, or change the version first."
             exit 1
           fi
-      # A draft made by hand beforehand, with its own notes, is used as it is. electron-builder uploads only to a
-      # draft, so a release already published for this tag stops the run here rather than going without installers.
+      # A draft made by hand beforehand, with its own notes, is used as it is. A release already published for this tag
+      # stops the run here, rather than taking new installers while it's out.
       - name: Draft the release
         run: |
           if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2> /dev/null); then
@@ -113,10 +114,24 @@ jobs:
               echo "$name is set"
             fi
           done
-      - run: npm run dist -- --publish always
+      # The download address goes into the app from the repository variable DUSKBOARD_UPDATE_URL. Without it the
+      # installers are built and published, but don't update themselves.
+      - run: npm run dist -- --publish never
+        env:
+          DUSKBOARD_UPDATE_URL: ${{ vars.DUSKBOARD_UPDATE_URL }}
+      - name: Add the installers to the draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DUSKBOARD_UPDATE_URL: ${{ vars.DUSKBOARD_UPDATE_URL }}
+        run: |
+          [ -n "$DUSKBOARD_UPDATE_URL" ] || echo "::warning::DUSKBOARD_UPDATE_URL isn't set, so these installers don't update themselves."
+          cd out/installers
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" *.exe *.dmg *.zip *.AppImage *.blockmap latest*.yml --clobber
 
+  # Every platform is built. Their files go to the download address, installers first and the latest*.yml files last,
+  # so an app never finds a version whose installer isn't there yet. Then the GitHub release is published.
   publish:
     needs: desktop
     runs-on: ubuntu-latest
@@ -125,4 +140,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Any S3-compatible storage: Cloudflare R2, AWS S3, Backblaze B2... UPDATES_S3_TARGET is the bucket and folder
+      # behind DUSKBOARD_UPDATE_URL, such as s3://downloads/desktop. Without it, nothing is uploaded.
+      - name: Upload to the download address
+        if: vars.UPDATES_S3_TARGET != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.UPDATES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPDATES_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.UPDATES_S3_REGION || 'auto' }}
+          # Cloudflare R2 refuses the checksums newer AWS CLIs add to every upload.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          ENDPOINT: ${{ vars.UPDATES_S3_ENDPOINT }}
+          TARGET: ${{ vars.UPDATES_S3_TARGET }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir files
+          cd files
+          shopt -s nullglob
+          endpoint=()
+          [ -z "$ENDPOINT" ] || endpoint=(--endpoint-url "$ENDPOINT")
+          installers=()
+          for file in *; do [[ $file == latest*.yml ]] || installers+=("$file"); done
+          # no-cache: a CDN in front checks with the bucket before serving a file again, so a new version shows at once.
+          for file in "${installers[@]}" latest*.yml; do
+            aws s3 cp "$file" "${TARGET%/}/$file" "${endpoint[@]}" --cache-control no-cache --only-show-errors
+            echo "Uploaded $file"
+          done
       - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -10,9 +10,11 @@ export default {
   beforeBuild: async () => false,
   // AI apps run the MCP server with the app's own executable, which can't read inside app.asar from another program.
   asarUnpack: ['mcp.mjs'],
-  // Installed apps look for updates in this repo's GitHub releases (electron/updates.js). The release workflow uploads
-  // each platform to a draft and publishes it once they are all there.
-  publish: { provider: 'github', owner: 'PytechNo', repo: 'duskboard', releaseType: 'draft' },
+  // Installed apps look for updates at DUSKBOARD_UPDATE_URL (electron/updates.js): a public folder, such as
+  // https://download.example.com/desktop, that holds each platform's installer and the latest*.yml naming it. The
+  // address is fixed into every copy built, so choose one you'll keep. Built without it, the app doesn't update itself.
+  // electron-builder only writes the files here: the release workflow uploads them.
+  publish: process.env.DUSKBOARD_UPDATE_URL ? { provider: 'generic', url: process.env.DUSKBOARD_UPDATE_URL } : null,
 
   win: { target: 'nsis', icon: 'electron/icon.ico' },
   // One click, for this user only, with no administrator prompt: what updates install over silently.
