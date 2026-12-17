@@ -5,7 +5,7 @@ import path from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerTools } from '../server/tools.js'
-import { localRepos, repoAt, roots } from './repos.js'
+import { linkedWorktree, localRepos, repoAt, roots } from './repos.js'
 import { syncTodos } from './todo.js'
 
 // The desktop app's Settings → Manage AI assistants saves the board's address and a token in its own folder.
@@ -21,9 +21,11 @@ function connection() {
 const current = repoAt(process.cwd())
 const here = current?.id
 // Its opted-in planning block is kept in step with the board when the server starts and after each tool call (electron/todo.js).
-// Tasks may list the repo by its id or, from before ids, by its folder name.
+// Not in a linked worktree: its branch would carry the rewrites. Tasks may list the repo by its id or, from before ids,
+// by its folder name.
+const worktree = !!current && linkedWorktree(current.path)
 const local = localRepos()
-const own = current && { path: current.path,
+const own = current && !worktree && { path: current.path,
   names: [current.id, ...[...local].filter(([name, dir]) => name !== current.id && dir === local.get(current.id)).map(([name]) => name)] }
 let syncing = Promise.resolve()
 const syncTodo = () => syncing = syncing.then(async () => {
@@ -44,11 +46,14 @@ Duskboard looks in on this computer (${roots().join(', ')}, or the session's own
 name an id means tasks still list the folder name: call rename_repo to replace it. Each repository can opt in to \
 sync by adding <!-- duskboard:start --> and <!-- duskboard:end --> on separate lines in either TODO.md or PLAN.md. \
 Duskboard syncs task titles, statuses and checklist items inside that block. Write planning prose outside the block. \
-Use the board tools to create tasks. The desktop app syncs while open, and this server also syncs its session's own \
-repository when it starts and after each tool call. repo_changes lists changes waiting to be reflected in a repo's \
-planning block. Duskboard acknowledges those changes after syncing the block. When a repository you work in has \
-tasks but neither file has the block, add the two marker lines to its TODO.md, creating the file if there is none, so \
-its tasks sync there.` +
+Use the board tools to create tasks. The desktop app syncs while open` + (worktree ? '.' : ', and this server also \
+syncs its session\'s own repository when it starts and after each tool call.') + ` Sync pauses while Git is in the \
+middle of a merge, rebase, cherry-pick, revert or bisect. repo_changes lists changes waiting to be reflected in a \
+repo's planning block. Duskboard acknowledges those changes after syncing the block.` + (worktree
+      ? ` This session works in a linked Git worktree, which Duskboard never syncs, so a block here may be out of date \
+and the branch never carries board changes. Don't add markers or edit a block here: use the board tools.`
+      : ` When a repository you work in has tasks but neither file has the block, add the two marker lines to its \
+TODO.md, creating the file if there is none, so its tasks sync there.`) +
     (here ? ` This session is working in the ${here} repository, so new tasks default to it.` : ''),
 })
 

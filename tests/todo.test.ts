@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newTask, type Task } from '../src/model'
@@ -101,6 +101,105 @@ test('a Git conflict pauses the worker before it can change either side or ackno
   assert.equal(requests, 0)
   assert.equal(await readFile(file, 'utf8'), clean)
 })
+
+test('a merge or rebase stopped on another file pauses both directions until it ends, and worktrees never sync', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-operation-'))
+  const { url, cli, stop } = await serve(dir)
+  t.after(stop)
+  cli('add-user', 'tester')
+  const token = cli('add-token', 'tester')
+  const board = async () => (await (await fetch(url + '/api/plan', { headers: { authorization: 'Bearer ' + token } })).json())
+  const create = (args: object) => fetch(url + '/agent', { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ tool: 'create_task', args }) })
+  await create({ title: 'First save, not logged' })
+  await create({ title: 'Ship the app', repos: ['github.com/me/app'] })
+
+  const repo = join(dir, 'app')
+  await mkdir(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+    { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const stopped = (...args: string[]) => assert.throws(() => git(...args))
+  git('init', '--quiet')
+  const main = git('symbolic-ref', '--short', 'HEAD')
+  await writeFile(join(repo, 'TODO.md'), emptyTodo)
+  await writeFile(join(repo, 'notes.txt'), 'base\n')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'Base')
+  git('checkout', '--quiet', '-b', 'side')
+  await writeFile(join(repo, 'notes.txt'), 'side\n')
+  git('commit', '--quiet', '-am', 'Side')
+  git('checkout', '--quiet', main)
+  await writeFile(join(repo, 'notes.txt'), 'main\n')
+  git('commit', '--quiet', '-am', 'Main')
+
+  const file = '../electron/todo.js'
+  const { syncTodos } = await import(file)
+  let requests = 0
+  const counted: typeof fetch = (input, init) => { requests++; return fetch(input, init) }
+  const sync = (path = repo) => syncTodos({ address: url, token, fetch: counted }, [{ path, names: ['github.com/me/app'] }], today)
+  const todo = () => readFile(join(repo, 'TODO.md'), 'utf8')
+  const pending = { 'github.com/me/app': 1 }
+  assert.deepEqual((await board()).drift, pending)
+
+  for (const [operation, start, abort] of [['merge', ['merge', 'side'], ['merge', '--abort']],
+    ['rebase', ['rebase', main, 'side'], ['rebase', '--abort']]] as const) {
+    stopped(...start)
+    const before = await todo()
+    const paused = await sync()
+    assert.deepEqual(paused, { messages: [], failures: [`${repo}: Sync is paused until the ${operation} in progress finishes.`] })
+    assert.equal(requests, 0, 'neither reads the board, sends file edits nor acknowledges drift')
+    assert.equal(await todo(), before)
+    assert.deepEqual((await board()).drift, pending)
+    git(...abort)
+  }
+  git('checkout', '--quiet', main)
+
+  // A linked worktree of the same repository is skipped without a word, whatever its block says.
+  const tree = join(dir, 'app-tree')
+  git('worktree', 'add', '--quiet', tree, 'side')
+  const treeTodo = await readFile(join(tree, 'TODO.md'), 'utf8')
+  assert.deepEqual(await sync(tree), { messages: [], failures: [] })
+  assert.equal(requests, 0)
+  assert.equal(await readFile(join(tree, 'TODO.md'), 'utf8'), treeTodo)
+
+  // Once Git is done, the next sync resumes in the main checkout.
+  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${join(repo, 'TODO.md')}.`], failures: [] })
+  assert.match(await todo(), /## Ship the app/)
+  assert.deepEqual((await board()).drift, {})
+})
+
+for (const edited of [true, false]) {
+  const action = edited ? 'uploading a checkbox edit' : 'acknowledging drift for an unchanged file'
+  test(`a rebase starting during the board fetch stops sync from ${action}`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'duskboard-mid-sync-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    await mkdir(join(dir, '.git'))
+    const file = join(dir, 'TODO.md')
+    const tasks = [task('Ship it', ['Test'], { repos: ['app'] })]
+    const clean = write(emptyTodo, tasks)
+    const before = edited ? tick(clean, 'Test') : clean
+    await writeFile(file, before)
+
+    const requests: string[] = []
+    const send: typeof fetch = async (input, init) => {
+      const route = new URL(String(input)).pathname
+      const request = route === '/agent' ? JSON.parse(String(init?.body)).tool : route
+      requests.push(request)
+      if (request === 'repo_changes') return Response.json({ value: { changes: [{ id: 1, repo: 'app' }] } })
+      if (request === '/api/plan') {
+        await mkdir(join(dir, '.git', 'rebase-merge'))
+        return Response.json({ version: 1, plan: { tasks } })
+      }
+      throw new Error(`Unexpected request during rebase: ${request}`)
+    }
+    const worker = '../electron/todo.js'
+    const { syncTodos } = await import(worker)
+    const result = await syncTodos({ address: 'http://localhost', fetch: send }, [{ path: dir, names: ['app'] }], today)
+    assert.deepEqual(requests, ['repo_changes', '/api/plan'])
+    assert.deepEqual(result, { messages: [], failures: [`${dir}: Sync is paused until the rebase in progress finishes.`] })
+    assert.equal(await readFile(file, 'utf8'), before)
+  })
+}
 
 test('when both sides changed the same thing, the board wins and the file keeps its version as a note', () => {
   const board = task('Ship it', ['Build', 'Test'])

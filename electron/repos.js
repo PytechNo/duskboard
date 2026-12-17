@@ -9,15 +9,25 @@ import { repoId } from '../src/model.ts'
 export const roots = () => (process.env.DUSKBOARD_REPOS || path.join(os.homedir(), 'Documents', 'GitHub'))
   .split(path.delimiter).filter(Boolean)
 
+// A checkout's own Git folder, and the one holding its config. A .git file points to the checkout's own folder: a linked
+// worktree's names the main repository's in commondir, while a submodule's has no commondir and is a repository itself.
+export function gitDirs(top) {
+  let dir = path.join(top, '.git')
+  if (statSync(dir).isFile()) dir = path.resolve(top, readFileSync(dir, 'utf8').match(/^gitdir:\s*(.+)$/m)[1].trim())
+  const commondir = path.join(dir, 'commondir')
+  const common = existsSync(commondir) ? path.resolve(dir, readFileSync(commondir, 'utf8').trim()) : dir
+  return { dir, common, linked: common !== dir }
+}
+
+// Linked worktrees share their repository's id, and their branches must not carry planning-block rewrites,
+// so only the main checkout syncs. A folder Git can't read counts as a checkout of its own.
+export function linkedWorktree(top) {
+  try { return gitDirs(top).linked } catch { return false }
+}
+
 // The remote in a repository's git config: origin, else the first one. A worktree's .git file points to the main repo's.
 export function remoteUrl(top) {
-  let git = path.join(top, '.git')
-  if (statSync(git).isFile()) {
-    git = path.resolve(top, readFileSync(git, 'utf8').match(/^gitdir:\s*(.+)$/m)[1].trim())
-    const common = path.join(git, 'commondir')
-    if (existsSync(common)) git = path.resolve(git, readFileSync(common, 'utf8').trim())
-  }
-  const remotes = [...readFileSync(path.join(git, 'config'), 'utf8').matchAll(/^\s*\[remote "([^"]+)"\]([^[]*)/gm)]
+  const remotes = [...readFileSync(path.join(gitDirs(top).common, 'config'), 'utf8').matchAll(/^\s*\[remote "([^"]+)"\]([^[]*)/gm)]
     .map(([, name, body]) => ({ name, url: body.match(/^\s*url\s*=\s*(.+?)\s*$/m)?.[1] })).filter(r => r.url)
   return (remotes.find(r => r.name === 'origin') ?? remotes[0])?.url
 }
@@ -35,6 +45,7 @@ export function repoAt(dir) {
 }
 
 // Every repository in the roots, by id, and by folder name too for tasks saved before ids.
+// A linked worktree beside its main checkout would otherwise take over the repository's id.
 export function localRepos() {
   const found = new Map()
   for (const root of roots()) {
@@ -42,7 +53,7 @@ export function localRepos() {
     try { names = readdirSync(root) } catch { /* a root that doesn't exist holds nothing */ }
     for (const name of names) {
       const dir = path.join(root, name)
-      if (!existsSync(path.join(dir, '.git'))) continue
+      if (!existsSync(path.join(dir, '.git')) || linkedWorktree(dir)) continue
       found.set(repoAt(dir).id, dir)
       if (!found.has(name)) found.set(name, dir)
     }

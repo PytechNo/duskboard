@@ -115,7 +115,7 @@ A repository is named by its git remote, lowercased, without the scheme, credent
 everyone, whatever its folder is called. A repo without a remote goes by its folder name. Every result maps each repo it
 mentions to its local folder and the Markdown files at its top level (`TODO.md`, `PLAN.md` and so on), so a session
 knows where to read. `mcp.js` finds them in the session's own repository, worktrees included, and in the folders inside
-`Documents/GitHub` in your home folder. Set `DUSKBOARD_REPOS` to look in other folders instead, several joined like
+`Documents/GitHub` in your home folder, where a linked worktree is left out so the main checkout keeps the repo's id. Set `DUSKBOARD_REPOS` to look in other folders instead, several joined like
 `PATH`. A repo it can't find is marked missing.
 
 ## Keeping repos in step with the board
@@ -140,13 +140,18 @@ board's value stays and the file's value is recorded in a conflict note.
 
 Repeated checklist labels are matched in order: ticking the second "Review" updates the second "Review" on the board.
 If the planning file contains Git conflict markers, or Git lists it as unmerged, Duskboard pauses sync for that repo.
-Resolve the conflict and stage the file to resume.
+Resolve the conflict and stage the file to resume. Sync also pauses while Git is in the middle of a merge, rebase,
+cherry-pick, revert or bisect, because the file may then hold an older commit's block. Duskboard then neither reads the
+block's edits, rewrites it, nor acknowledges changes, and resumes by itself once Git is done.
+
+Only a repository's main checkout syncs. Duskboard never writes a planning file in a linked worktree, so a branch made
+there doesn't carry the board's changes to its block, and AI sessions in a worktree are told to leave blocks alone.
 
 The signed-in desktop app checks for changes every ten seconds while running. **Sync planning files when the window
 is closed** in **Manage AI assistants** keeps the app in the tray when you close its window. This is off by default.
 Use **Show Duskboard** to reopen it and **Quit Duskboard** to stop background sync. It shows sync failures on the board
-and retries on the next check. The MCP server syncs its session's own checkout when it starts and after each tool call.
-You decide when to commit planning file changes.
+and retries on the next check. The MCP server syncs its session's own checkout when it starts and after each tool call,
+unless it's a linked worktree. You decide when to commit planning file changes.
 
 The board's drift count tracks pending changes for each repository. A sync acknowledges the changes reflected in the
 block. Repos without a block can still use **repo_changes** and **mark_synced** to handle changes by hand.

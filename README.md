@@ -206,7 +206,8 @@ The desktop app syncs opted-in repos while running. To keep syncing after closin
 files when the window is closed** under **Manage AI assistants**. Quit Duskboard from the tray to stop.
 The local MCP server syncs the repo its session runs in, when it
 starts and after each tool call. Apps connected over the web at `/mcp` don't sync files: their changes reach a repo's
-block the next time the desktop app or a local MCP server syncs it.
+block the next time the desktop app or a local MCP server syncs it. Sync pauses while Git is in the middle of a merge,
+rebase, cherry-pick, revert or bisect, and only a repo's main checkout syncs, never a linked worktree.
 
 ## Develop
 
