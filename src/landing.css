@@ -39,6 +39,17 @@
 .panorama canvas { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% + 390px); }
 .ridges { transform: translate3d(0, calc(var(--depth) * .22), 0); }
 .forest { transform: translate3d(0, calc(var(--depth) * .11), 0); }
+/* Tied to the page's scroll by the browser, so the layers move in the same frame as the page. Panorama.tsx sets
+   --travel, and --depth instead where this isn't supported. */
+@supports (animation-timeline: scroll()) {
+  .intro :is(.sky, .ridges, .forest) {
+    animation: depth linear both; animation-timeline: scroll(root); animation-range: 0 var(--travel);
+  }
+  .intro .sky { --rate: .34; }
+  .intro .ridges { --rate: .22; }
+  .intro .forest { --rate: .11; }
+}
+@keyframes depth { to { transform: translate3d(0, calc(var(--travel) * var(--rate)), 0); } }
 @media (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .intro :is(.clouds, .flock, .pines, .stars) { transition: translate .95s cubic-bezier(.14,.68,.21,1); }
   .intro .stars { translate: calc(var(--look-x) * .35) calc(var(--look-y) * .35); }
@@ -54,15 +65,17 @@
   content: ''; position: absolute; left: 0; right: 0; top: calc(100% + 102px); height: 520px;
   background: linear-gradient(transparent, var(--paper) 275px);
 }
-.clouds { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.clouds { position: absolute; inset: 0; }
+.clouds svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .cloud-bank { animation: drift 38s ease-in-out infinite alternate; }
 .low-clouds { animation: drift 29s ease-in-out infinite alternate-reverse; }
-@keyframes drift { from { transform: translateX(-42px); } to { transform: translateX(68px); } }
+@keyframes drift { from { transform: translateX(-2.9%); } to { transform: translateX(4.7%); } }
 .flock {
-  position: absolute; top: 47%; left: 13.7%; width: clamp(110px, 10vw, 180px); overflow: visible;
+  position: absolute; top: 47%; left: 13.7%; width: clamp(110px, 10vw, 180px); aspect-ratio: 145 / 80;
   animation: flight 20s ease-in-out infinite alternate;
 }
-.flock path { animation: wings 3.8s ease-in-out infinite; }
+/* The origin is the bird's body, at 0 0 in its viewBox. */
+.bird { position: absolute; height: auto; overflow: visible; transform-origin: 50% 66.7%; animation: wings 3.8s ease-in-out infinite; }
 @keyframes flight {
   from { transform: translate(-13%, 13%) rotate(-7deg); }
   53% { transform: translate(19%, -21%) rotate(2deg); }

@@ -113,42 +113,58 @@ function drawHills(canvas: HTMLCanvasElement, layer: number, width: number, heig
   }
 }
 
+// Each bank is its own <svg>, so the browser draws it once and slides it as a layer. Moving groups inside one SVG
+// repainted the whole sky on every frame.
 function Clouds() {
-  return <svg className="clouds" viewBox="0 0 1440 540" preserveAspectRatio="none">
-    <defs>
-      <linearGradient id="cloud-light" x1="0" x2="0" y1="0" y2="1">
-        <stop stopColor="#fff" stopOpacity=".06" />
-        <stop offset="1" stopColor="#fff4de" stopOpacity=".88" />
-      </linearGradient>
-      <path id="cloud-bank" d="M-205 4q52-5 108-6 22-4 43-3 18-20 34-12 25-18 42-4 19-7 31 6 41-3 53 8 40-3 59 3 27-4 47 2l70 3-74 2q-54 2-102 0L48 6-82 5Z" />
-      <path id="wisp" d="M-66 3Q58-5 111-3L214 0 188 2 61 2 0 5Z" />
-    </defs>
-    <g fill="url(#cloud-light)" opacity=".84" className="cloud-bank">
-      <use href="#cloud-bank" transform="translate(-5 206) scale(1.45 1.9)" />
-      <use href="#wisp" transform="translate(260 189) scale(.72 .62)" />
-      <use href="#cloud-bank" transform="translate(1390 172) scale(-1.35 1.1)" />
-      <use href="#cloud-bank" transform="translate(1300 312) scale(-1.32 1.05)" />
-      <use href="#wisp" transform="translate(1320 195) scale(-1.48 .63)" />
-      <use href="#wisp" transform="translate(253 282) scale(1.02 .48)" />
-    </g>
-    <g fill="url(#cloud-light)" className="low-clouds">
-      <use href="#cloud-bank" transform="translate(72 307) scale(1.05 .95)" />
-      <use href="#cloud-bank" transform="translate(1440 266) scale(-1.36 1.45)" />
-      <use href="#wisp" transform="translate(34 321) scale(1.3 .7)" />
-      <use href="#wisp" transform="translate(1125 345) scale(1.65 .74)" />
-      <use href="#wisp" transform="translate(1070 384) scale(.87 .41)" />
-      <use href="#wisp" transform="translate(1203 393) scale(1.75 .4)" />
-    </g>
-  </svg>
+  return <div className="clouds">
+    <svg className="cloud-bank" viewBox="0 0 1440 540" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="cloud-light" x1="0" x2="0" y1="0" y2="1">
+          <stop stopColor="#fff" stopOpacity=".06" />
+          <stop offset=".55" stopColor="#fffaf3" stopOpacity=".5" />
+          <stop offset="1" stopColor="#fff4de" stopOpacity=".92" />
+        </linearGradient>
+        {/* A slightly softened body over a wider glow: drawn once per bank, so the blur costs nothing while it moves. */}
+        <filter id="cloud-soft" x="-5%" y="-60%" width="110%" height="220%">
+          <feGaussianBlur stdDeviation="5 2.6" result="glow" />
+          <feGaussianBlur in="SourceGraphic" stdDeviation=".8 .45" result="body" />
+          <feMerge><feMergeNode in="glow" /><feMergeNode in="glow" /><feMergeNode in="body" /></feMerge>
+        </filter>
+        <path id="cloud-bank" d="M-205 4q52-5 108-6 22-4 43-3 18-20 34-12 25-18 42-4 19-7 31 6 41-3 53 8 40-3 59 3 27-4 47 2l70 3-74 2q-54 2-102 0L48 6-82 5Z" />
+        <path id="wisp" d="M-66 3Q58-5 111-3L214 0 188 2 61 2 0 5Z" />
+      </defs>
+      <g fill="url(#cloud-light)" opacity=".84" filter="url(#cloud-soft)">
+        <use href="#cloud-bank" transform="translate(-5 206) scale(1.45 1.9)" />
+        <use href="#wisp" transform="translate(260 189) scale(.72 .62)" />
+        <use href="#cloud-bank" transform="translate(1390 172) scale(-1.35 1.1)" />
+        <use href="#cloud-bank" transform="translate(1300 312) scale(-1.32 1.05)" />
+        <use href="#wisp" transform="translate(1320 195) scale(-1.48 .63)" />
+        <use href="#wisp" transform="translate(253 282) scale(1.02 .48)" />
+      </g>
+    </svg>
+    <svg className="low-clouds" viewBox="0 0 1440 540" preserveAspectRatio="none">
+      <g fill="url(#cloud-light)" filter="url(#cloud-soft)">
+        <use href="#cloud-bank" transform="translate(72 307) scale(1.05 .95)" />
+        <use href="#cloud-bank" transform="translate(1440 266) scale(-1.36 1.45)" />
+        <use href="#wisp" transform="translate(34 321) scale(1.3 .7)" />
+        <use href="#wisp" transform="translate(1125 345) scale(1.65 .74)" />
+        <use href="#wisp" transform="translate(1070 384) scale(.87 .41)" />
+        <use href="#wisp" transform="translate(1203 393) scale(1.75 .4)" />
+      </g>
+    </svg>
+  </div>
 }
 
+// x, y, size and tilt of each bird in a 145 × 80 box. Each bird is its own layer, so its wings beat without repainting.
+const birds = [[5, 52, 1, -13], [51, 23, 1.26, 9], [99, 40, .94, 15], [66, 61, .73, -18], [129, 14, .52, -10]]
 function Flock() {
-  return <svg className="flock" viewBox="0 0 145 80" fill="#524374">
-    {[[5,52,1,-13],[51,23,1.26,9],[99,40,.94,15],[66,61,.73,-18],[129,14,.52,-10]].map(([x,y,s,a],i) =>
-      <g key={i} transform={`translate(${x} ${y}) rotate(${a}) scale(${s})`}>
-        <path style={{ animationDelay: -i * .45 + 's' }} d="M-11-4Q-4-5 0-.5Q4-6 11-5Q4-3 1 2L-1 2Q-5-3-11-4Z" />
-      </g>)}
-  </svg>
+  return <div className="flock">
+    {birds.map(([x, y, size, tilt], i) => <svg key={i} className="bird" viewBox="-11 -6 22 9" fill="#524374" style={{
+      left: (x - 11 * size) / 1.45 + '%', top: (y - 6 * size) / .8 + '%', width: 22 * size / 1.45 + '%',
+      rotate: tilt + 'deg', animationDelay: -i * .45 + 's' }}>
+      <path d="M-11-4Q-4-5 0-.5Q4-6 11-5Q4-3 1 2L-1 2Q-5-3-11-4Z" />
+    </svg>)}
+  </div>
 }
 
 export function Panorama({ evening = false }: { evening?: boolean }) {
@@ -158,13 +174,17 @@ export function Panorama({ evening = false }: { evening?: boolean }) {
     const intro = node.parentElement!
     const hills = node.querySelectorAll('canvas')
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
+    // Where CSS can tie an animation to scrolling (landing.css), the parallax runs off the main thread and keeps up with
+    // the page. Elsewhere, --depth follows the scroll from here.
+    const scrollDriven = CSS.supports('animation-timeline: scroll()')
     const resize = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = node
       hills.forEach((canvas, index) => drawHills(canvas, index, clientWidth, clientHeight))
+      node.style.setProperty('--travel', clientHeight * .8 + 'px')
       scroll()
     })
     function scroll() {
-      if (evening) return
+      if (evening || scrollDriven) return
       if (window.scrollY > node.clientHeight + 450) return
       const value = motion.matches ? 0 : Math.min(node.clientHeight * .8, Math.max(0, window.scrollY))
       node.style.setProperty('--depth', value + 'px')
@@ -182,7 +202,7 @@ export function Panorama({ evening = false }: { evening?: boolean }) {
     if (evening) visibility.observe(node)
     else {
       resize.observe(node)
-      window.addEventListener('scroll', scroll, { passive: true })
+      if (!scrollDriven) window.addEventListener('scroll', scroll, { passive: true })
       intro.addEventListener('pointermove', follow)
       intro.addEventListener('pointerleave', follow)
     }
