@@ -113,15 +113,31 @@ The following are the local tool names. Over HTTP each name starts with `duskboa
 A repository is named by its git remote, lowercased, without the scheme, credentials, port or `.git`:
 `github.com/owner/name`, whether it was cloned over HTTPS or SSH. So the same repo matches on every computer and for
 everyone, whatever its folder is called. A repo without a remote goes by its folder name. Every result maps each repo it
-mentions to its local folder and the Markdown files at its top level (`TODO.md`, `PLAN.md` and so on), so a session
-knows where to read. `mcp.js` finds them in the session's own repository, worktrees included, and in the folders inside
+mentions to its local folder and the Markdown files at its top level (`TODO.md`, `PLAN.md` and so on), plus the
+clone's own `.duskboard/TODO.md` when it has one, so a session knows where to read. `mcp.js` finds them in the session's own repository, worktrees included, and in the folders inside
 `Documents/GitHub` in your home folder, where a linked worktree is left out so the main checkout keeps the repo's id. Set `DUSKBOARD_REPOS` to look in other folders instead, several joined like
 `PATH`. A repo it can't find is marked missing.
 
 ## Keeping repos in step with the board
 
-To opt in, add these two lines where you want the board's tasks, in either `TODO.md` or `PLAN.md` at the repository
-root. Duskboard also recognizes names such as `todo.md` and keeps the spelling on disk.
+**Repo planning files** in Settings says where repos keep the board's tasks, for everyone on the board:
+
+- **On each computer, ignored by Git**: the desktop app writes each repo's tasks to `.duskboard/TODO.md` in your own
+  clone, and syncs it like any block. It first adds `/.duskboard/` to the clone's `.git/info/exclude`, which Git never
+  commits, so the file is in no commit, no teammate's pull, and no `git status`. Each computer keeps its own copy. This
+  is the default for team workspaces, where a block in a committed file would change on every teammate's computer at
+  once, and every pull would have to merge it.
+- **In the repo's TODO.md**: tasks go in a block in the repo's committed `TODO.md` or `PLAN.md`, so they travel with
+  the repo, and AI sessions add the block where there is none. This is the default for personal workspaces and
+  self-hosted servers.
+
+On a team, only the owner can change it. Changing it moves nothing: a block already in `TODO.md` or `PLAN.md` keeps
+syncing either way, and a repo can have both. The desktop app creates `.duskboard/TODO.md` only in a repo with tasks on
+the board whose `TODO.md` or `PLAN.md` has no block of this board. Delete the folder to stop it; it comes back while the
+setting stays and the repo has tasks. Notes outside its block stay, as in any planning file.
+
+To opt in to a block in a tracked file, add these two lines where you want the board's tasks, in either `TODO.md` or
+`PLAN.md` at the repository root. Duskboard also recognizes names such as `todo.md` and keeps the spelling on disk.
 
 ```markdown
 <!-- duskboard:start -->
@@ -130,8 +146,8 @@ root. Duskboard also recognizes names such as `todo.md` and keeps the spelling o
 
 Use one file per repository. If both files have markers, sync pauses for that repo until you remove one pair. Duskboard
 leaves repositories without markers alone, and keeps everything outside the block. AI sessions are told to add the
-markers to `TODO.md` in a repository that has tasks but no block. Move the entire block, including its task comments,
-if you switch files.
+markers to `TODO.md` in a repository that has tasks but no block, unless the board keeps planning files on each
+computer. Move the entire block, including its task comments, if you switch files.
 
 The block shows unfinished tasks and those finished in the last 14 days. Edit task titles, statuses and checklist items
 in the block to update the board; create new tasks on the board. The comments store the last synced values for a
@@ -146,6 +162,7 @@ block's edits, rewrites it, nor acknowledges changes, and resumes by itself once
 
 Only a repository's main checkout syncs. Duskboard never writes a planning file in a linked worktree, so a branch made
 there doesn't carry the board's changes to its block, and AI sessions in a worktree are told to leave blocks alone.
+Git never touches `.duskboard/TODO.md`, so it syncs during a merge or rebase too.
 
 ### One board per block
 

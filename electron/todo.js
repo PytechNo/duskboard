@@ -1,10 +1,11 @@
-// Reconcile the single opted-in block in each local repository.
+// Reconcile each local repository's Duskboard blocks with the board: the one in its TODO.md or PLAN.md, and the one in
+// the clone's own .duskboard/TODO.md, which Git ignores.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { dayKey } from '../src/model.ts'
+import { dayKey, onBoard } from '../src/model.ts'
 import { blockOwner, claimTodo, parseTodo, syncTodo, validBoard } from '../src/todo.ts'
 import { gitDirs } from './repos.js'
 
@@ -81,8 +82,48 @@ function replace({ name, file, text }, next, git) {
 const unclear = (dir, name) => `${dir}: ${name} has tasks that aren't on this board, so Duskboard won't sync it here ` +
   'until someone chooses this board for it in the desktop app, or empties its block.'
 
+// A clone's own planning file. Git ignores it (excludeLocal), so syncing it never dirties the checkout, and Git never
+// rewrites it: it needs no pause during a rebase, and no conflict check.
+export const localName = '.duskboard/TODO.md'
+export const localFile = dir => path.join(dir, '.duskboard', 'TODO.md')
+const localIntro = '# Duskboard\n\nThis file is on this computer only: Git ignores it, through .git/info/exclude. ' +
+  'Duskboard keeps the block below in step with the board. Tick boxes or edit tasks here and the board follows. ' +
+  'Notes outside the block stay here.\n\n<!-- duskboard:start -->\n<!-- duskboard:end -->\n'
+
+function local(dir) {
+  const file = localFile(dir)
+  const text = read(file)
+  if (text !== undefined && parseTodo(text)) return { name: localName, file, text, local: true }
+}
+
+// Ignores .duskboard/ in this clone only. .git/info/exclude is never committed, so no repo or teammate sees it.
+function excludeLocal(git) {
+  const file = path.join(git.common, 'info', 'exclude')
+  const text = read(file) ?? ''
+  if (/^\/?\.duskboard\/?[ \t]*\r?$/m.test(text)) return
+  mkdirSync(path.dirname(file), { recursive: true })
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  appendFileSync(file, (text && !text.endsWith('\n') ? eol : '') + `# Duskboard's planning files, on this computer only${eol}/.duskboard/${eol}`)
+}
+
+// Excluded first, so not even an AI's "git add -A" can pick the file up. A file already there, even without markers,
+// is someone's own: it stays as it is.
+function createLocal(dir, git, board, today) {
+  excludeLocal(git)
+  const file = localFile(dir)
+  mkdirSync(path.dirname(file), { recursive: true })
+  try { writeFileSync(file, syncTodo(localIntro, [], today, board).text, { flag: 'wx' }) }
+  catch (error) { if (error.code === 'EEXIST') return; throw error }
+  return local(dir)
+}
+
+// The planning-edits route names the file a change came from.
+const sourceName = ({ name, local }) => local ? localName : name.toLowerCase() === 'todo.md' ? 'TODO.md' : 'PLAN.md'
+
 // Returns what changed, what failed (to retry), and claims: blocks that may be another board's, waiting for the person
 // to choose this board for them (claimBlock). Blocks that belong to another board are left alone without a word.
+// A repo may have a block in its TODO.md or PLAN.md, its own local file, or both. On a board whose planning files are
+// local, a repo with tasks and neither gets a local file.
 export async function syncTodos(connection, repos, today = dayKey()) {
   const request = requester(connection)
   const log = async (tool, args) => {
@@ -90,52 +131,51 @@ export async function syncTodos(connection, repos, today = dayKey()) {
     if ('error' in reply) throw new Error(reply.error)
     return reply.value
   }
-  // An edit's reply is the next snapshot, without the board's id: keep the id from the first read.
-  let snapshot, board
+  // An edit's reply is the next snapshot, without the board's id: keep the id and mode from the first read.
+  let snapshot, board, mode, unreachable
   const load = async () => {
     // Read the log first so every change we acknowledge is represented in the board snapshot.
     const { changes } = await log('repo_changes', {})
     const value = { ...await request('/api/plan'), changes }
     if (validBoard(value.board)) board = value.board
+    mode = value.planningFiles
     return value
   }
   const messages = []
   const failures = []
   const claims = []
-  for (const repo of repos) {
+  const tasksForRepo = (repo, plan) => plan.tasks.filter(task => task.repos.some(repoName => repo.names.includes(repoName)))
+  // One block. Gives the repo's changes the block now reflects, 'skip' for another board's block, or false when it failed
+  // or waits for Git.
+  async function syncBlock(repo, git, planning) {
     try {
-      const git = gitOf(repo.path)
-      if (git?.linked) continue
-      const planning = optedIn(repo.path)
-      if (!planning) continue
       const { name, file, text } = planning
-      checkOperation(git)
-      await checkIndex(repo.path, name)
+      // Git leaves an ignored file alone.
+      const tracked = !planning.local && git
+      checkOperation(tracked)
+      if (!planning.local) await checkIndex(repo.path, name)
       snapshot ??= await load()
       const block = parseTodo(text)
       // A server from before boards had ids: its blocks sync as before, and a bound block waits for an update.
       if (!board && block.board) throw new Error(`Update Duskboard's server: ${name} names its board, and this server doesn't name itself.`)
       const owner = board && blockOwner(block, board, new Set(snapshot.plan.tasks.map(task => task.id)))
-      if (owner === 'other') continue
-      if (owner === 'unclear') { claims.push({ path: repo.path, file: name, message: unclear(repo.path, name) }); continue }
-      const tasksForRepo = plan => plan.tasks.filter(task => task.repos.some(repoName => repo.names.includes(repoName)))
+      if (owner === 'other') return 'skip'
+      if (owner === 'unclear') { claims.push({ path: repo.path, file: name, message: unclear(repo.path, name) }); return 'skip' }
       let result, changes
       for (let attempt = 0; attempt < 3; attempt++) {
         snapshot ??= await load()
         changes = snapshot.changes.filter(change => repo.names.includes(change.repo))
-        result = syncTodo(text, tasksForRepo(snapshot.plan), today, board)
+        result = syncTodo(text, tasksForRepo(repo, snapshot.plan), today, board)
         if (!result.edits.length) break
         if (read(file) !== text) throw new Error(`${name} changed during sync. Retrying shortly.`)
-        checkOperation(git)
+        checkOperation(tracked)
         try {
-          const saved = await request('/api/planning-edits', {
-            version: snapshot.version, file: name.toLowerCase() === 'todo.md' ? 'TODO.md' : 'PLAN.md', edits: result.edits,
-          })
+          const saved = await request('/api/planning-edits', { version: snapshot.version, file: sourceName(planning), edits: result.edits })
           snapshot = saved
           changes = saved.changes.filter(change => repo.names.includes(change.repo))
           messages.push(`Applied ${result.edits.length === 1 ? 'a change' : result.edits.length + ' changes'} from ${name} to the board.`)
           // Keep the conflict notes from the merge that produced these edits.
-          result = { ...result, text: syncTodo(result.text, tasksForRepo(saved.plan), today, board).text }
+          result = { ...result, text: syncTodo(result.text, tasksForRepo(repo, saved.plan), today, board).text }
           break
         } catch (error) {
           snapshot = undefined
@@ -144,15 +184,55 @@ export async function syncTodos(connection, repos, today = dayKey()) {
       }
       if (read(file) !== text) throw new Error(`${name} changed during sync. Retrying shortly.`)
       if (result.text !== text) {
-        replace(planning, result.text, git)
+        replace(planning, result.text, tracked)
         messages.push(`Duskboard updated ${file}.`)
       }
       if (result.conflicts.length) messages.push(`${file}: kept the board's version and recorded the conflict in the block.`)
-      if (changes.length) {
-        checkOperation(git)
-        await log('mark_synced', { ids: changes.map(c => c.id) })
-        if (snapshot) snapshot.changes = snapshot.changes.filter(c => !changes.includes(c))
+      return changes
+    } catch (error) {
+      failures.push(`${repo.path}: ${error.message}`)
+      return false
+    }
+  }
+  for (const repo of repos) {
+    const git = gitOf(repo.path)
+    if (git?.linked) continue
+    let tracked, own
+    try {
+      tracked = optedIn(repo.path)
+      own = local(repo.path)
+    } catch (error) {
+      failures.push(`${repo.path}: ${error.message}`)
+      continue
+    }
+    const results = []
+    for (const planning of [tracked, own]) if (planning) results.push(await syncBlock(repo, git, planning))
+    // On a board that keeps planning files local, a repo with tasks gets its own file, unless it has a block this board
+    // syncs. Not while its tracked block failed or waits for Git: even reading the board would break that pause.
+    if (!own && git && !unreachable && !results.includes(false)) try {
+      // Learning the board's mode takes a read. If the server can't answer, say so once, not for every repo.
+      try { snapshot ??= await load() } catch (error) { unreachable = true; throw error }
+      const held = tracked && [undefined, board].includes(parseTodo(tracked.text).board)
+      if (!held && mode === 'local' && board && tasksForRepo(repo, snapshot.plan).some(task => onBoard(task, today))) {
+        const created = createLocal(repo.path, git, board, today)
+        if (created) {
+          messages.push(`Duskboard created ${created.file}, which Git ignores.`)
+          results.push(await syncBlock(repo, git, created))
+        }
       }
+    } catch (error) {
+      failures.push(`${repo.path}: ${error.message}`)
+      results.push(false)
+    }
+    // A change is handled once every block of this board in the repo reflects it.
+    const synced = results.filter(result => result !== 'skip')
+    if (!synced.length || synced.includes(false)) continue
+    const handled = synced.reduce((all, changes) => all.filter(change => changes.some(c => c.id === change.id)))
+    if (!handled.length) continue
+    try {
+      checkOperation(tracked && git)
+      await log('mark_synced', { ids: handled.map(c => c.id) })
+      if (snapshot) snapshot.changes = snapshot.changes.filter(c => !handled.some(h => h.id === c.id))
     } catch (error) {
       failures.push(`${repo.path}: ${error.message}`)
     }
@@ -162,15 +242,16 @@ export async function syncTodos(connection, repos, today = dayKey()) {
 
 // The person chose the signed-in board for a block that syncTodos listed as a claim. Only its opening line changes, with
 // the same checks as a sync. The next sync then drops the tasks that aren't on this board and writes this board's.
-export async function claimBlock(connection, dir) {
+export async function claimBlock(connection, dir, name) {
   const git = gitOf(dir)
   if (git?.linked) throw new Error('Duskboard syncs only the main checkout.')
-  const planning = optedIn(dir)
-  if (!planning) throw new Error('This repository has no Duskboard block.')
-  checkOperation(git)
-  await checkIndex(dir, planning.name)
+  const planning = name === localName ? local(dir) : optedIn(dir)
+  if (!planning || planning.name !== name) throw new Error(`${name} has no Duskboard block.`)
+  const tracked = !planning.local && git
+  checkOperation(tracked)
+  if (!planning.local) await checkIndex(dir, planning.name)
   const { board } = await requester(connection)('/api/plan')
   if (!validBoard(board)) throw new Error("Update Duskboard's server to choose a board for a planning file.")
-  replace(planning, claimTodo(planning.text, board), git)
+  replace(planning, claimTodo(planning.text, board), tracked)
   return `${planning.name} now syncs with this board.`
 }

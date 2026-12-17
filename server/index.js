@@ -84,6 +84,10 @@ async function read(req, raw) {
   throw fail(400, 'Send JSON.')
 }
 
+// Where repos keep a board's tasks, as chosen in Settings. Until then, a team board keeps them in a file Git ignores, so
+// a teammate's change never dirties everyone's checkout, and other boards keep the block in the repo's TODO.md.
+const planningFiles = (board, user) => board.planningFiles() ?? (user.workspace?.plan === 'team' ? 'local' : 'tracked')
+
 // The MCP tools, for POST /agent and /mcp. Errors go back as { error } for the AI to read.
 function agent({ board, broadcast }, user, tool, args = {}) {
   if (tool === 'repo_changes') return { value: { changes: board.repoChanges(args.repo) } }
@@ -106,14 +110,27 @@ function agent({ board, broadcast }, user, tool, args = {}) {
       return out.plan
     })
     if (saved) broadcast({ ...saved, message })
-    return { value: result }
+    // Tells an AI whether to add a block to a repo's TODO.md, or leave planning files to Duskboard.
+    return { value: tool === 'list_tasks' ? { ...result, planningFiles: planningFiles(board, user) } : result }
   } catch (error) { return { error: error.message } }
 }
 
 function boardRoutes(workspace) {
   const { board, snapshot, broadcast } = workspace
   return {
-    'GET /api/plan': (_body, user) => ({ value: { ...snapshot(), ...(hosted && user.session && { hosted: hosted.summary(user) }) } }),
+    'GET /api/plan': (_body, user) => ({ value: { ...snapshot(), planningFiles: planningFiles(board, user),
+      ...(hosted && user.session && { hosted: hosted.summary(user) }) } }),
+    'GET /api/planning-files': (_body, user) => ({ value: { planningFiles: planningFiles(board, user) } }),
+    // A person's choice for the whole board, never an AI token's, and on a team, the owner's. Blocks already in tracked
+    // files keep syncing.
+    'POST /api/planning-files': (body, user) => {
+      if (!user.session) throw fail(403, 'Sign in on the board to change where planning files go.')
+      if (user.workspace?.plan === 'team' && user.workspace.owner !== user.user)
+        throw fail(403, "Only the team's owner can change where planning files go.")
+      if (!['local', 'tracked'].includes(body.planningFiles)) throw fail(400, "Choose 'local' or 'tracked'.")
+      board.setPlanningFiles(body.planningFiles)
+      return { value: { planningFiles: body.planningFiles } }
+    },
     // A diff from planDiff, merged into the stored board. Anything that would break the board is refused.
     'POST /api/changes': body => {
       const diff = body
@@ -126,7 +143,7 @@ function boardRoutes(workspace) {
     },
     'POST /api/planning-edits': (body, user) => {
       const { version, file, edits } = body
-      if (!Number.isInteger(version) || !['TODO.md', 'PLAN.md'].includes(file) || !Array.isArray(edits) || !edits.length)
+      if (!Number.isInteger(version) || !['TODO.md', 'PLAN.md', '.duskboard/TODO.md'].includes(file) || !Array.isArray(edits) || !edits.length)
         throw fail(400, 'Send a board version, planning filename and edits.')
       const saved = board.update(before => {
         if (version !== board.version()) throw fail(409, 'The board changed. Merge against the latest version.')
@@ -237,10 +254,13 @@ function serve() {
       .end(value === undefined ? undefined : JSON.stringify(value))
     try {
       if (key === 'GET /up') {
-        const user = hosted && auth.who(req)
-        return json(200, hosted ? user ? { version: hosted.pool.get(user.workspace.id).board.version(), workspace: user.workspace.id }
+        // The desktop app syncs again when the version, or where planning files go, changes.
+        const user = auth.who(req)
+        if (!hosted) return json(200, { version: local.board.version(), ...(user && { planningFiles: planningFiles(local.board, user) }) })
+        const board = user && hosted.pool.get(user.workspace.id).board
+        return json(200, user ? { version: board.version(), workspace: user.workspace.id, planningFiles: planningFiles(board, user) }
           // Older desktop clients poll without a cookie. Give them a retry interval without disclosing any board version.
-          : { hosted: true, version: Math.floor(Date.now() / 30000) } : { version: local.board.version() })
+          : { hosted: true, version: Math.floor(Date.now() / 30000) })
       }
       // Resolve the session after the body has arrived, never retain a workspace across an await.
       const body = req.method === 'POST' ? await read(req, key === 'POST /api/stripe') : {}

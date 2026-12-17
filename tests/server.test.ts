@@ -39,10 +39,14 @@ test('the server keeps one board for signed-in people and AI tokens, and sends e
   assert.match(login.headers.get('set-cookie')!, /HttpOnly; Secure; SameSite=Strict/)
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] }
 
-  // A new server starts from a blank board, with an id for planning blocks. Open windows get it, then every change.
+  // A new server starts from a blank board, with an id for planning blocks, and keeps them in each repo's TODO.md.
+  // Open windows get it, then every change.
   const blank = await json(get('/api/plan', cookie))
   assert.match(blank.board, /^[0-9a-f]{12}$/)
-  assert.deepEqual(blank, { plan: blankPlan, version: 0, drift: {}, board: blank.board })
+  assert.deepEqual(blank, { plan: blankPlan, version: 0, drift: {}, board: blank.board, planningFiles: 'tracked' })
+  // The desktop app learns from /up when to sync again. Without a sign-in, it says nothing about the board's choices.
+  assert.deepEqual(await json(get('/up', cookie)), { version: 0, planningFiles: 'tracked' })
+  assert.deepEqual(await json(get('/up')), { version: 0 })
   const reader = (await get('/api/events', cookie)).body!.pipeThrough(new TextDecoderStream()).getReader()
   t.after(() => reader.cancel())
   let buffer = ''
@@ -73,6 +77,15 @@ test('the server keeps one board for signed-in people and AI tokens, and sends e
   // AI tools sign in with a token; their changes reach open windows with a message, and are logged per repo.
   const token = { authorization: 'Bearer ' + cli('add-token', 'tester') }
   assert.equal((await post('/agent', { tool: 'list_tasks' }, { authorization: 'Bearer wrong' })).status, 401)
+
+  // Where repos keep the board's tasks is a person's choice for the board, never an AI's. list_tasks tells AIs.
+  assert.equal((await post('/api/planning-files', { planningFiles: 'local' }, token)).status, 403)
+  assert.equal((await post('/api/planning-files', { planningFiles: 'elsewhere' }, cookie)).status, 400)
+  assert.deepEqual(await json(post('/api/planning-files', { planningFiles: 'local' }, cookie)), { planningFiles: 'local' })
+  assert.deepEqual(await json(get('/api/planning-files', token)), { planningFiles: 'local' })
+  assert.equal((await json(post('/agent', { tool: 'list_tasks' }, token))).value.planningFiles, 'local')
+  assert.equal((await json(get('/up', token))).planningFiles, 'local')
+  assert.equal((await json(get('/api/plan', cookie))).version, 1)
   const created = await json(post('/agent', { tool: 'create_task', args: { title: 'From Claude', repos: ['duskboard'] } }, token))
   assert.equal(created.value.task.title, 'From Claude')
   const live = await next()

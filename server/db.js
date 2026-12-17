@@ -32,6 +32,10 @@ export function openBoard(file) {
   // and sync only with this board. Random, so it says nothing about the board or its owner.
   db.prepare('INSERT OR IGNORE INTO settings VALUES (?, ?)').run('board', randomUUID().replaceAll('-', '').slice(0, 12))
   const id = setting('board')
+  // Where repos keep this board's tasks: 'local', a file in each clone that Git ignores, or 'tracked', a block in the
+  // repo's TODO.md or PLAN.md. Unset until someone chooses, when the server picks by the kind of board.
+  const planningFiles = () => setting('planning')
+  const setPlanningFiles = mode => db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?)').run('planning', mode)
   // Checked and brought up to date like an imported backup: boards from older versions get profiles and repos.
   function load() {
     const user = setting('user')
@@ -102,5 +106,6 @@ export function openBoard(file) {
     return plan
   }, { logged: false })
 
-  return { db, id, load, version, update, repoChanges, markSynced, drift, renameRepo, close: () => db.close() }
+  return { db, id, load, version, update, repoChanges, markSynced, drift, renameRepo, planningFiles, setPlanningFiles,
+    close: () => db.close() }
 }

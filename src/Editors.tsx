@@ -1,5 +1,5 @@
-import { useContext, useRef, useState } from 'react'
-import { HostedContext, WorkspaceSettings } from './Hosted'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { HostedContext, WorkspaceSettings, workspaceHeaders } from './Hosted'
 import { Assistants } from './Assistants'
 import { Check, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react'
 import { Choice, DatePicker, DragOut, GroupLabel, Modal, PriorityLabel, projectIcons, server, StatusIcon } from './ui'
@@ -184,6 +184,48 @@ export function exportPlan(plan: Plan) {
   setTimeout(() => URL.revokeObjectURL(url), 3000)
 }
 
+type PlanningMode = 'local' | 'tracked'
+
+// Where repos keep this board's tasks, for everyone on the board. Changing it moves nothing: a block already in a repo's
+// TODO.md or PLAN.md keeps syncing.
+function PlanningFiles() {
+  const hosted = useContext(HostedContext)
+  const [mode, setMode] = useState<PlanningMode>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    fetch('/api/planning-files', { headers: workspaceHeaders(hosted) }).then(r => r.ok ? r.json() : undefined)
+      .then(value => value && setMode(value.planningFiles), () => undefined)
+  }, [hosted])
+  if (!mode) return null
+  const team = hosted?.plan === 'team'
+  const locked = hosted?.readOnly || (team && !hosted.owner)
+  async function choose(next: PlanningMode) {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await fetch('/api/planning-files', { method: 'POST', headers: { 'content-type': 'application/json',
+        ...workspaceHeaders(hosted) }, body: JSON.stringify({ planningFiles: next }) })
+      if (!r.ok) throw new Error((await r.json().catch(() => undefined))?.error ?? "Couldn't change it. Try again.")
+      setMode(next)
+    } catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <div className="field">
+    Repo planning files
+    <select className="field-btn" aria-label="Repo planning files" value={mode} disabled={busy || locked}
+      onChange={e => choose(e.target.value as PlanningMode)}>
+      <option value="local">On each computer, ignored by Git</option>
+      <option value="tracked">In the repo's TODO.md</option>
+    </select>
+    <p>{mode === 'local'
+      ? "The desktop app keeps each repo's tasks in .duskboard/TODO.md in your own clone. Git ignores it, so syncing never changes what you commit or pull."
+      : "The desktop app keeps each repo's tasks in a block in its TODO.md or PLAN.md, committed with the repo. Your AI assistants add the block."}
+      {' '}A block already in a TODO.md or PLAN.md keeps syncing either way.{team && !hosted.owner && " Only the team's owner can change this."}</p>
+    {error && <div className="danger" role="alert">{error}</div>}
+  </div>
+}
+
 export function Settings({ plan, close, save, preview }: { plan: Plan; close: () => void; save: (p: Plan) => void; preview: boolean }) {
   const hosted = useContext(HostedContext)
   const [user, setUser] = useState(plan.user)
@@ -218,6 +260,7 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
           }} />
           {error && <div className="danger" role="alert">Choose a valid Duskboard or Workplan JSON backup.</div>}
         </div>
+        {server && <PlanningFiles />}
         {server && <Assistants />}
       </div>
       <footer className="dialog-actions">

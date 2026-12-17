@@ -9,9 +9,10 @@ import { registerTools, webToolPrefix } from './tools.js'
 const instructions = `Duskboard is the user's task board across all their projects. Each task lists the repositories it \
 concerns by id: the git remote, lowercased, without scheme or .git, such as github.com/owner/name, or the folder name \
 for a repo without a remote. A repository's TODO.md or PLAN.md often holds the detailed plan. On the user's computer, \
-Duskboard keeps the block between <!-- duskboard:start --> and <!-- duskboard:end --> in one of those files in step with \
-the board: change tasks with these tools rather than by editing that block, and write planning prose outside it. \
-${webToolPrefix}repo_changes lists board changes a repository's planning block may not reflect yet.`
+Duskboard keeps a block between <!-- duskboard:start --> and <!-- duskboard:end --> lines in step with the board: in \
+one of those files, or, where ${webToolPrefix}list_tasks gives planningFiles 'local', in .duskboard/TODO.md in each \
+clone, which Git ignores. Change tasks with these tools rather than by editing a block, and write planning prose \
+outside it. ${webToolPrefix}repo_changes lists board changes a repository's planning block may not reflect yet.`
 
 // call(tool, args) answers as POST /agent does: { value } or { error }.
 export async function handleMcp(req, res, body, call, version) {

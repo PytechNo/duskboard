@@ -44,6 +44,14 @@ test('a server without accounts makes the first one on the sign-in page, with th
     // In a browser, Settings has no AI connection: that is the desktop app's.
     await page.getByRole('button', { name: 'Settings' }).click()
     await expect(page.getByRole('button', { name: 'Connect AI assistants' })).toHaveCount(0)
+    // Repos keep the board's tasks in their TODO.md until someone chooses otherwise, for the whole board.
+    const planning = page.getByLabel('Repo planning files')
+    await expect(planning).toHaveValue('tracked')
+    await planning.selectOption({ label: 'On each computer, ignored by Git' })
+    await expect(page.getByText(/each repo's tasks in \.duskboard\/TODO\.md in your own clone/)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await expect(planning).toHaveValue('local')
   } finally { fresh.stop() }
 })
 

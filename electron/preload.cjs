@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('duskboard', {
     ipcRenderer.on('planning-claims', listener)
     return () => ipcRenderer.removeListener('planning-claims', listener)
   },
-  claimPlanningBlock: dir => ipcRenderer.invoke('claim-planning-block', dir),
+  claimPlanningBlock: (dir, file) => ipcRenderer.invoke('claim-planning-block', dir, file),
   connectAI: token => ipcRenderer.invoke('connect-ai', token),
   aiStatus: () => ipcRenderer.invoke('ai-status'),
   aiUpdate: (id, enable, token) => ipcRenderer.invoke('ai-update', id, enable, token),

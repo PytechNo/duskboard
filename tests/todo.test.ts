@@ -426,7 +426,7 @@ test("a block syncs only with its own board, and one that may be another board's
   // Choosing the other board changes only the opening line. Then the first board leaves it alone, and the chosen one
   // replaces the first board's tasks with its own.
   await writeFile(file, legacy)
-  assert.equal(await claimBlock({ address: personal.url, token: personal.token }, repo), 'TODO.md now syncs with this board.')
+  assert.equal(await claimBlock({ address: personal.url, token: personal.token }, repo, 'TODO.md'), 'TODO.md now syncs with this board.')
   assert.equal(await todo(), legacy.replace(/^<!-- duskboard:start:.*$/m, line => line.replace('start:', `start v2 board=${personalBoard}:`)))
   assert.deepEqual(await sync(team), clear)
   const chosen = await sync(personal)
@@ -445,6 +445,93 @@ test("a block syncs only with its own board, and one that may be another board's
   }
   assert.match((await sync(personal, outdated)).failures[0], /Update Duskboard's server/)
   await writeFile(file, legacy)
-  await assert.rejects(claimBlock({ address: personal.url, token: personal.token, fetch: outdated }, repo), /Update Duskboard's server/)
+  await assert.rejects(claimBlock({ address: personal.url, token: personal.token, fetch: outdated }, repo, 'TODO.md'), /Update Duskboard's server/)
   assert.equal(await todo(), legacy)
+})
+
+test("a board that keeps planning files local gives each clone its own, which Git ignores and never pauses", async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-local-'))
+  const { url, cli, stop } = await serve(join(dir, 'server'))
+  t.after(stop)
+  const password = cli('add-user', 'tester')
+  const login = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'tester', password }) })
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]
+  const token = cli('add-token', 'tester')
+  const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token }
+  const call = async (tool: string, args: object) =>
+    (await (await fetch(url + '/agent', { method: 'POST', headers, body: JSON.stringify({ tool, args }) })).json()).value
+  const plan = async () => (await (await fetch(url + '/api/plan', { headers })).json())
+  await call('create_task', { title: 'First save, not logged' })
+
+  const repo = join(dir, 'app')
+  await mkdir(repo)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  git('init', '--quiet')
+  const worker = '../electron/todo.js'
+  const { claimBlock, localFile, syncTodos } = await import(worker)
+  const sync = () => syncTodos({ address: url, token }, [{ path: repo, names: ['app'] }], today)
+  const local = localFile(repo)
+  const read = () => readFile(local, 'utf8')
+  const clear = { messages: [], failures: [], claims: [] }
+
+  // A board that keeps them in TODO.md leaves a repo without markers alone, tasks or not.
+  const items = [{ text: 'Build', checked: false }, { text: 'Test', checked: false }]
+  const { task: ship } = await call('create_task', { title: 'Ship the app', repos: ['app'], items })
+  assert.deepEqual(await sync(), clear)
+  assert.deepEqual(await readdir(repo), ['.git'])
+
+  // Once the board keeps them local, the clone gets its own file, ignored through .git/info/exclude.
+  const choose = (planningFiles: string) => fetch(url + '/api/planning-files', { method: 'POST',
+    headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ planningFiles }) })
+  assert.equal((await choose('local')).status, 200)
+  const board = (await plan()).board
+  assert.deepEqual(await sync(), { ...clear, messages: [`Duskboard created ${local}, which Git ignores.`, `Duskboard updated ${local}.`] })
+  assert.match(await read(), new RegExp(`^# Duskboard\\n\\nThis file is on this computer only[^]+<!-- duskboard:start v2 board=${board}:[^]+## Ship the app`))
+  assert.equal(git('status', '--porcelain', '--untracked-files=all'), '')
+  assert.match(await readFile(join(repo, '.git', 'info', 'exclude'), 'utf8'), /\n\/\.duskboard\/\n$/)
+  assert.deepEqual((await plan()).drift, {})
+
+  // Its edits reach the board.
+  await writeFile(local, tick(await read(), 'Build'))
+  assert.deepEqual((await sync()).messages, ['Applied a change from .duskboard/TODO.md to the board.', `Duskboard updated ${local}.`])
+  assert.deepEqual((await plan()).plan.tasks.find((task: Task) => task.id === ship.id).items, [{ ...items[0], checked: true }, items[1]])
+
+  // A tracked block may sit beside it. During a rebase that one waits, while Git leaves the ignored file alone, so it
+  // keeps syncing. A change is handled only once both reflect it.
+  const todo = join(repo, 'TODO.md')
+  await writeFile(todo, emptyTodo)
+  await mkdir(join(repo, '.git', 'rebase-merge'))
+  await call('update_task', { id: ship.id, title: 'Ship the app today' })
+  const paused = await sync()
+  assert.deepEqual(paused.failures, [`${repo}: Sync is paused until the rebase in progress finishes.`])
+  assert.deepEqual(paused.messages, [`Duskboard updated ${local}.`])
+  assert.match(await read(), /## Ship the app today/)
+  assert.equal(await readFile(todo, 'utf8'), emptyTodo)
+  assert.deepEqual((await plan()).drift, { app: 1 })
+  await rm(join(repo, '.git', 'rebase-merge'), { recursive: true })
+  assert.deepEqual(await sync(), { ...clear, messages: [`Duskboard updated ${todo}.`] })
+  assert.match(await readFile(todo, 'utf8'), new RegExp(`board=${board}:[^]+## Ship the app today`))
+  assert.deepEqual((await plan()).drift, {})
+
+  // With a block of this board in TODO.md, a deleted local file stays deleted. Without, it comes back, excluded once.
+  await rm(join(repo, '.duskboard'), { recursive: true })
+  assert.deepEqual(await sync(), clear)
+  await rm(todo)
+  assert.deepEqual((await sync()).messages, [`Duskboard created ${local}, which Git ignores.`, `Duskboard updated ${local}.`])
+  assert.equal((await readFile(join(repo, '.git', 'info', 'exclude'), 'utf8')).match(/\/\.duskboard\//g)!.length, 1)
+  assert.equal(await claimBlock({ address: url, token }, repo, '.duskboard/TODO.md'), '.duskboard/TODO.md now syncs with this board.')
+  await assert.rejects(claimBlock({ address: url, token }, repo, 'TODO.md'), /TODO.md has no Duskboard block/)
+
+  // A file there without markers is someone's own, and stays as it is.
+  await writeFile(local, '# My notes\n')
+  assert.deepEqual(await sync(), clear)
+  assert.equal(await read(), '# My notes\n')
+
+  // A linked worktree never gets one.
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'start')
+  git('worktree', 'add', '--quiet', join(dir, 'tree'))
+  const tree = await syncTodos({ address: url, token }, [{ path: join(dir, 'tree'), names: ['app'] }], today)
+  assert.deepEqual(tree, clear)
+  assert.deepEqual(await readdir(join(dir, 'tree')), ['.git'])
 })

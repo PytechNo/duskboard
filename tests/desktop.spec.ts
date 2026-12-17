@@ -303,3 +303,40 @@ test('profiles are separate boards, and the app reopens on the last one', async 
   await expect(page.getByRole('article').filter({ hasText: 'Personal errand' })).toHaveCount(0)
   await app.close()
 })
+
+test('choosing local planning files gives a repo its own, which Git ignores, and its edits reach the board', async () => {
+  test.setTimeout(80_000)
+  const { dir, server, password } = await setup()
+  const repo = join(dir, 'repos', 'app')
+  const other = join(dir, 'repos', 'other')
+  await mkdir(join(repo, '.git'), { recursive: true })
+  await mkdir(join(other, '.git'), { recursive: true })
+  // The other repo's block shows when a sync has run.
+  const tracked = join(other, 'TODO.md')
+  await writeFile(tracked, '<!-- duskboard:start -->\n<!-- duskboard:end -->\n')
+  const local = join(repo, '.duskboard', 'TODO.md')
+  const token = server.cli('add-token', 'tester')
+  await fetch(server.url + '/agent', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: JSON.stringify({ tool: 'create_task', args: { title: 'Kept on this computer', repos: ['app', 'other'] } }) })
+  const { app, page } = await launch(dir, server.url, password)
+  try {
+    await expect.poll(() => readFile(tracked, 'utf8'), { timeout: 25_000 }).toMatch(/## Kept on this computer/)
+    // Let the sync that follows its own write run too. Then nothing on the board or in the files changes.
+    await page.waitForTimeout(11_000)
+    expect(await readFile(local, 'utf8').catch(() => 'none')).toBe('none')
+    // The choice alone starts a sync.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByLabel('Repo planning files').selectOption('local')
+    await expect(page.getByText(/in \.duskboard\/TODO\.md in your own clone/)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => readFile(local, 'utf8').catch(() => ''), { timeout: 15_000 }).toMatch(/## Kept on this computer/)
+    expect(await readFile(join(repo, '.git', 'info', 'exclude'), 'utf8')).toMatch(/^\/\.duskboard\/$/m)
+    // The other repo's block in TODO.md keeps syncing there, and gets no local file.
+    expect(await readFile(join(other, '.duskboard', 'TODO.md'), 'utf8').catch(() => 'none')).toBe('none')
+    await writeFile(local, (await readFile(local, 'utf8')).replace('Status: To do', 'Status: Done'))
+    await expect.poll(() => row(dir, 'Kept on this computer'), { timeout: 15_000 })
+      .toEqual(expect.objectContaining({ status: 'Done' }))
+    await expect.poll(() => readFile(tracked, 'utf8'), { timeout: 15_000 }).toMatch(/Status: Done/)
+    await expect(page.getByText(/Planning file sync needs attention/)).toHaveCount(0)
+  } finally { await app.close() }
+})

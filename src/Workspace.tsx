@@ -89,8 +89,8 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   useEffect(() => window.duskboard?.onPlanningClaims?.(setPlanningClaims), [])
   const syncErrors = repoSyncErrors.filter(error => !planningClaims.some(claim => claim.message === error))
   function claimPlanningBlock(claim: PlanningClaim) {
-    window.duskboard?.claimPlanningBlock?.(claim.path).then(message => {
-      setPlanningClaims(claims => claims.filter(c => c.path !== claim.path))
+    window.duskboard?.claimPlanningBlock?.(claim.path, claim.file).then(message => {
+      setPlanningClaims(claims => claims.filter(c => c.path !== claim.path || c.file !== claim.file))
       setNotice({ message })
     }, (error: Error) => setNotice({ message: error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }))
   }
@@ -361,7 +361,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
           group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
         {syncErrors.length > 0 && <p className="drift" role="status" title={syncErrors.join('\n')}>
           <FolderGit2 size={15} />Planning file sync needs attention. {syncErrors[0]}</p>}
-        {planningClaims.map(claim => <p className="drift" role="status" key={claim.path} title={claim.path}>
+        {planningClaims.map(claim => <p className="drift" role="status" key={claim.path + claim.file} title={claim.path}>
           <FolderGit2 size={15} />{claim.file} in {claim.path.split(/[\\/]/).pop()} has tasks that aren't on this board, so it
           isn't syncing. Choosing this board takes them out of the file; they stay on their own board.
           <button className="text-btn" disabled={hosted?.readOnly} onClick={() => claimPlanningBlock(claim)}>Sync it with this board</button></p>)}

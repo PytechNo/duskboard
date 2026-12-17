@@ -32,10 +32,13 @@ test('sign up by email, create a team and switch back to Personal', async ({ pag
     await page.getByLabel('Invite by email').fill('invited@example.org')
     await page.getByRole('button', { name: 'Invite', exact: true }).click()
     await expect(page.getByText('Invitation sent')).toBeVisible()
-    await page.getByRole('combobox').selectOption({ label: 'Personal' })
+    // A team keeps repos' planning files out of Git; a personal board keeps them in the repo's TODO.md.
+    await expect(page.getByLabel('Repo planning files')).toHaveValue('local')
+    await page.getByLabel('Workspace').selectOption({ label: 'Personal' })
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await settings.click()
     await expect(page.getByText(/Personal · Owner/)).toBeVisible()
+    await expect(page.getByLabel('Repo planning files')).toHaveValue('tracked')
   } finally { server.stop() }
 })
 

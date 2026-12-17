@@ -246,3 +246,25 @@ test('daily snapshots go to private storage only once, even across repeated runs
     assert.match(uploaded[0], /^duskboard\/accounts-/)
   } finally { host.close() }
 })
+
+test("a team keeps repos' planning files out of Git unless its owner chooses otherwise; a personal board tracks them", async t => {
+  const { get, post, signup, plan, agent, token } = await start(t)
+  const a = await signup('alice@example.org')
+  const b = await signup('bob@example.org')
+  const json = (response: Promise<Response>) => response.then(r => r.json())
+  assert.equal((await plan(a)).planningFiles, 'tracked')
+  const team = await cookie(post('/api/team', { name: 'Studio' }, a))
+  assert.equal((await plan(team)).planningFiles, 'local')
+  assert.equal((await json(get('/up', team))).planningFiles, 'local')
+  const ai = { authorization: 'Bearer ' + (await json(post('/api/token', {}, team))).token }
+  assert.equal((await agent(ai, 'list_tasks')).value.planningFiles, 'local')
+  assert.equal((await post('/api/planning-files', { planningFiles: 'tracked' }, ai)).status, 403)
+  assert.equal((await post('/api/invite', { email: 'bob@example.org' }, team)).status, 204)
+  const member = await cookie(post('/api/activate', { token: await token(), password }))
+  assert.equal((await post('/api/planning-files', { planningFiles: 'tracked' }, member)).status, 403)
+  // Each workspace keeps its own: Bob's personal board tracks them while the team's stay local.
+  assert.equal((await plan(b)).planningFiles, 'tracked')
+  assert.equal((await plan(member)).planningFiles, 'local')
+  assert.deepEqual(await json(post('/api/planning-files', { planningFiles: 'tracked' }, team)), { planningFiles: 'tracked' })
+  assert.deepEqual(await json(get('/api/planning-files', member)), { planningFiles: 'tracked' })
+})

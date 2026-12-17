@@ -39,7 +39,8 @@ export function registerTools(server, send, { here, prefix = '' } = {}) {
   register('list_tasks', {
     title: 'List tasks',
     description: 'List Duskboard projects and tasks across every profile (separate boards, such as Work and Personal); ' +
-      'each project names its profile. Without a status, lists unfinished tasks.',
+      "each project names its profile. Without a status, lists unfinished tasks. planningFiles says where repos keep the board's " +
+      "tasks: 'local', a .duskboard/TODO.md in each clone that Git ignores, or 'tracked', a block in the repo's TODO.md or PLAN.md.",
     inputSchema: { project: project.optional(), status: z.enum(statuses).optional() },
     annotations: reads,
   })

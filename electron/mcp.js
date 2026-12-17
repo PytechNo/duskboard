@@ -1,12 +1,12 @@
 // MCP server (stdio) that lets AI assistants read and change tasks and projects on Duskboard's server (server/index.js).
-import { readFileSync, readdirSync, watchFile } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, watchFile } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerTools } from '../server/tools.js'
 import { linkedWorktree, localRepos, repoAt, roots } from './repos.js'
-import { syncTodos } from './todo.js'
+import { localFile, localName, syncTodos } from './todo.js'
 
 // The desktop app's Settings → Manage AI assistants saves the board's address and a token in its own folder.
 const saved = process.env.DUSKBOARD_CONNECTION || path.join(process.platform === 'darwin'
@@ -43,9 +43,11 @@ by id: the git remote, lowercased, without scheme or .git, such as github.com/ow
 without a remote. Results give each repository's local path and its top-level Markdown files (such as TODO.md \
 or PLAN.md), which hold the detailed plans: read them before working on a task. A repo marked missing isn't in a folder \
 Duskboard looks in on this computer (${roots().join(', ')}, or the session's own repo). A result that gives an old folder \
-name an id means tasks still list the folder name: call rename_repo to replace it. Each repository can opt in to \
-sync by adding <!-- duskboard:start --> and <!-- duskboard:end --> on separate lines in either TODO.md or PLAN.md. \
-Duskboard syncs task titles, statuses and checklist items inside that block. Write planning prose outside the block. \
+name an id means tasks still list the folder name: call rename_repo to replace it. Duskboard keeps a repository's tasks \
+in a block between <!-- duskboard:start --> and <!-- duskboard:end --> lines. list_tasks gives planningFiles, where \
+this board keeps them: 'local' means ${localName} in the user's own clone, which Git ignores and Duskboard creates \
+itself (it shows among the repo's files); 'tracked' means a block in the repo's committed TODO.md or PLAN.md. \
+Duskboard syncs task titles, statuses and checklist items inside a block. Write planning prose outside the block. \
 Its first sync names the board in the opening line. A block of another board is left alone, and one with tasks from \
 another board waits for the user to choose in the desktop app: don't edit that line. \
 Use the board tools to create tasks. The desktop app syncs while open` + (worktree ? '.' : ', and this server also \
@@ -54,8 +56,10 @@ middle of a merge, rebase, cherry-pick, revert or bisect. repo_changes lists cha
 repo's planning block. Duskboard acknowledges those changes after syncing the block.` + (worktree
       ? ` This session works in a linked Git worktree, which Duskboard never syncs, so a block here may be out of date \
 and the branch never carries board changes. Don't add markers or edit a block here: use the board tools.`
-      : ` When a repository you work in has tasks but neither file has the block, add the two marker lines to its \
-TODO.md, creating the file if there is none, so its tasks sync there.`) +
+      : ` When planningFiles is 'tracked', or missing, and a repository you work in has tasks but neither TODO.md nor \
+PLAN.md has the block, add the two marker lines to its TODO.md, creating the file if there is none, so its tasks sync \
+there. When it is 'local', add no markers to tracked files unless the user asks: everyone's commits would carry the \
+board's changes.`) +
     (here ? ` This session is working in the ${here} repository, so new tasks default to it.` : ''),
 })
 
@@ -70,7 +74,12 @@ function repositories(value) {
     if (!dir) return [name, { missing: true }]
     // A name without a slash may be a folder name from before ids: give its id, to rename it.
     const id = !name.includes('/') && repoAt(dir).id
-    try { return [name, { path: dir, files: readdirSync(dir).filter(file => /\.md$/i.test(file)), ...(id && id !== name && { id }) }] }
+    // Search tools skip files Git ignores, so the clone's own planning file is listed by name.
+    try {
+      const files = readdirSync(dir).filter(file => /\.md$/i.test(file))
+      if (existsSync(localFile(dir))) files.push(localName)
+      return [name, { path: dir, files, ...(id && id !== name && { id }) }]
+    }
     catch { return [name, { path: dir, missing: true }] }
   }))
 }

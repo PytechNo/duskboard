@@ -5,7 +5,7 @@ import { assistantFiles, assistants } from './assistants.js'
 import path from 'node:path'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
 import { localRepos } from './repos.js'
-import { claimBlock, planningFiles, syncTodos } from './todo.js'
+import { claimBlock, localFile, planningFiles, syncTodos } from './todo.js'
 import { keepUpdated } from './updates.js'
 
 // One window is enough: opening Duskboard again brings it forward.
@@ -115,15 +115,17 @@ ipcMain.on('drag-task', (e, { task, project }) => {
 // Use the desktop window's sign-in to sync opted-in files every ten seconds.
 let stamp = ''
 let syncing = false
-// Blocks the last sync found with tasks that aren't on this board. The board page may claim only these, by their folder.
+// Blocks the last sync found with tasks that aren't on this board. The board page may claim only these, by their folder
+// and file: a repo may have one in its TODO.md and one in its own .duskboard/TODO.md.
 let claims = []
-ipcMain.handle('claim-planning-block', async (e, dir) => {
+ipcMain.handle('claim-planning-block', async (e, dir, file) => {
   fromBoard(e)
-  if (!claims.some(claim => claim.path === dir)) throw new Error('That planning file has no choice waiting.')
+  const claim = claims.find(claim => claim.path === dir && (file === undefined || claim.file === file))
+  if (!claim) throw new Error('That planning file has no choice waiting.')
   const [session] = await win.webContents.session.cookies.get({ url: server, name: 'duskboard' })
   if (!session) throw new Error('Sign in to choose a board for a planning file.')
-  const message = await claimBlock({ address: server, cookie: `duskboard=${session.value}` }, dir)
-  claims = claims.filter(claim => claim.path !== dir)
+  const message = await claimBlock({ address: server, cookie: `duskboard=${session.value}` }, claim.path, claim.file)
+  claims = claims.filter(other => other !== claim)
   stamp = ''
   showSyncErrors([])
   return message
@@ -141,10 +143,11 @@ setInterval(async () => {
     const response = await fetch(new URL('/up', address), { signal: AbortSignal.timeout(10000), redirect: 'error',
       headers: { cookie: `duskboard=${session.value}` } })
     if (!response.ok) throw new Error(`Duskboard answered ${response.status}.`)
-    const { version } = await response.json()
+    const { version, planningFiles: mode } = await response.json()
     const today = dayKey()
-    const now = JSON.stringify([address, session.value, version, today, repos.map(({ path: dir, names }) =>
-      [dir, names, ...planningFiles(dir).map(name => [name, statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs])])])
+    const mtime = file => statSync(file, { throwIfNoEntry: false })?.mtimeMs
+    const now = JSON.stringify([address, session.value, version, mode, today, repos.map(({ path: dir, names }) =>
+      [dir, names, mtime(localFile(dir)), ...planningFiles(dir).map(name => [name, mtime(path.join(dir, name))])])])
     if (now === stamp) return
     const result = await syncTodos({ address, cookie: `duskboard=${session.value}` }, repos, today)
     for (const line of result.messages) console.log(line)

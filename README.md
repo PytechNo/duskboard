@@ -7,7 +7,8 @@ Duskboard keeps them the same.
   Personal.
 - **Plans stay in your repos.** Add two marker lines to a repo's `TODO.md` or `PLAN.md`, and Duskboard keeps the tasks
   between them in step with the board, both ways: tick a box in the file and the board follows, and the other way round.
-  Any agent that reads Markdown can follow the plan.
+  Any agent that reads Markdown can follow the plan. Teams get a `.duskboard/TODO.md` in each clone instead, which Git
+  ignores, so the board never changes what anyone commits or pulls.
 - **Works with your AI assistants.** An MCP server gives Codex, Claude Code, Claude Desktop and other MCP clients the board's
   tools: list, create and update tasks, and see which board changes a repo's files don't reflect yet. Claude on the web
   and your phone connects to the server's `/mcp` address by signing in to your board. Duskboard runs no model of its
@@ -209,6 +210,11 @@ starts and after each tool call. Apps connected over the web at `/mcp` don't syn
 block the next time the desktop app or a local MCP server syncs it. Sync pauses while Git is in the middle of a merge,
 rebase, cherry-pick, revert or bisect, and only a repo's main checkout syncs, never a linked worktree. Each block
 belongs to the board it first synced with, and other boards leave it alone.
+
+**Repo planning files** in Settings chooses where repos keep the board's tasks. **On each computer, ignored by Git**,
+the default for teams, has the desktop app write them to `.duskboard/TODO.md` in each clone and add `/.duskboard/` to
+the clone's `.git/info/exclude`. **In the repo's TODO.md**, the default otherwise, uses a block in a committed file. A
+block already in `TODO.md` or `PLAN.md` keeps syncing either way.
 
 ## Develop
 

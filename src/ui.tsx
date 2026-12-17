@@ -30,7 +30,7 @@ declare global {
   interface Window { duskboard?: { dragTask: (task: Task, project: string) => void
     onRepoSyncErrors?: (callback: (errors: string[]) => void) => () => void
     onPlanningClaims?: (callback: (claims: PlanningClaim[]) => void) => () => void
-    claimPlanningBlock?: (path: string) => Promise<string>
+    claimPlanningBlock?: (path: string, file: string) => Promise<string>
     connectAI: (token: string) => Promise<AIConnection | undefined>
     aiStatus?: () => Promise<AssistantStatus>
     aiUpdate?: (id: AssistantId | 'other' | 'cloud' | 'background', enable: boolean, token?: string) => Promise<AssistantStatus>
