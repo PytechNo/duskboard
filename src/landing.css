@@ -132,6 +132,7 @@
 }
 .pitch-actions { margin-top: 29px; display: flex; gap: 13px; justify-content: center; animation: arrive .85s .15s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes arrive { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+.trial-note { display: block; margin-top: 16px; font-size: 14px; color: #5d5268; animation: arrive .85s .2s cubic-bezier(.2,.7,.2,1) both; }
 
 /* Use the workspace itself for the demo. Only its density changes. */
 .demo {
@@ -254,33 +255,44 @@
   90%, 94% { opacity: 0; }
 }
 @keyframes release { 0%,100% { transform: translate(5cqw,7cqw); } 14%,43% { transform: none; } 60%,95% { transform: translate(7cqw,10cqw); } }
-.mini-list { width: 78%; display: grid; gap: 2cqw; }
-.mini-list > div {
-  background: white; border-radius: 8px; height: 14cqw; display: flex; align-items: center; gap: 2.4cqw; padding: 0 3.3cqw;
-  font-size: max(10px, 2.6cqw); font-weight: 540; color: #976701; box-shadow: 0 2px 8px #2511410a;
+/* A box ticked in TODO.md, and the board's card following it. */
+.mini-sync, .mini-agent { width: 80%; display: grid; gap: 3cqw; font-size: max(10px, 2.7cqw); line-height: 1.4; }
+.mini-sync > div, .mini-agent p { background: white; border-radius: 10px; box-shadow: 0 2px 8px #2511410a; padding: 3cqw 3.6cqw; }
+.md-file { display: grid; gap: 1.3cqw; font-family: ui-monospace, Menlo, Consolas, monospace; color: #50455b; }
+.md-file b { display: flex; align-items: center; gap: 1.2cqw; color: #6944d7; font-weight: 600; margin-bottom: 1cqw; }
+.md-file i { font-style: normal; animation: tick 5s ease-in-out infinite; }
+.synced-card { display: flex; align-items: center; gap: 2cqw; font-weight: 560; }
+.synced-card .tag { display: flex; align-items: center; gap: 1cqw; padding: .75cqw 1.3cqw; font-size: max(10px, 2.45cqw); color: #6944d7; background: #f1ecff; border-radius: 5px; }
+.synced-card .count { margin-left: auto; display: grid; color: #117455; font-size: max(10px, 2.45cqw); }
+.synced-card .count span { grid-area: 1 / 1; animation: tick 5s .3s ease-in-out infinite; }
+.synced-card .count span:first-child { animation-name: untick; }
+@keyframes tick { 0%, 30%, 92%, 100% { opacity: 0; } 38%, 85% { opacity: 1; } }
+@keyframes untick { 0%, 30%, 92%, 100% { opacity: 1; } 38%, 85% { opacity: 0; } }
+/* An assistant using the board's tools. */
+.mini-agent p { width: fit-content; max-width: 90%; padding-block: 2.4cqw; }
+.mini-agent .ask { justify-self: end; background: var(--dusk); color: white; }
+.mini-agent .tool {
+  display: flex; align-items: center; gap: 1.4cqw; background: #e9f6f0; color: #0f6a4d;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: max(9.5px, 2.3cqw);
 }
-.mini-list strong { color: var(--dusk); margin-right: auto; font-size: max(11px, 3cqw); font-weight: 565; }
-.mini-list > div:first-child { animation: sort-down 5s ease-in-out infinite; }
-.mini-list > div:nth-child(2) { color: #d46324; }
-.mini-list > div:last-child { color: #c93340; animation: sort-up 5s ease-in-out infinite; }
-@keyframes sort-up { 0%,15%,100% { transform: none; } 36%,80% { transform: translateY(-32cqw); } }
-@keyframes sort-down { 0%,15%,100% { transform: none; } 36%,80% { transform: translateY(32cqw); } }
-.mini-week {
-  position: relative; background: white; width: 82%; display: grid; grid-template-columns: repeat(5, 1fr);
-  border-radius: 10px; box-shadow: 0 2px 8px #2511410a; min-height: 45cqw;
-}
-.mini-week div { text-align: center; padding-block: 3cqw; font-size: max(10px, 2.6cqw); color: #6f6682; }
-.mini-week div + div { border-left: 1px solid #ebe8ef; }
-.mini-week b { display: block; color: var(--dusk); font-weight: 570; font-size: 3.6cqw; }
-.mini-week span {
-  background: #eee7ff; color: #6944d7; border-radius: 5px; font-size: max(10px, 2.5cqw); font-weight: 550; padding: 2cqw;
-  position: absolute; left: 2%; top: 17cqw; width: 48%; animation: schedule 5.5s ease-in-out infinite;
-}
-.mini-week span:last-child {
-  left: 62%; width: 36%; top: 28cqw; display: flex; align-items: center; gap: 1cqw; background: #ffe7df;
-  color: #b34826; animation-delay: .5s;
-}
+.mini-agent p:not(.ask) { animation: schedule 5.5s ease-in-out infinite; }
+.mini-agent p:last-child { animation-delay: .6s; }
 @keyframes schedule { 0%, 5%, 100% { opacity: 0; transform: translateY(1.7cqw); } 16%, 83% { opacity: 1; transform: none; } }
+
+.pricing { width: var(--content); margin: 0 auto; padding-bottom: clamp(100px, 10vw, 155px); text-align: center; }
+.pricing .section-title { margin-bottom: clamp(36px, 3.5vw, 56px); }
+.plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(14px, 1.6vw, 24px); text-align: left; }
+.plan {
+  display: flex; flex-direction: column; gap: 12px; padding: clamp(24px, 2.3vw, 34px);
+  border: 1px solid #e1dee8; border-radius: 14px; background: white;
+}
+.plan:nth-child(2) { border-color: #cbbff6; box-shadow: 0 2px 8px #4f238512, 0 14px 34px #4f23850d; }
+.plan h3 { font-size: 18px; font-weight: 580; letter-spacing: -.4px; }
+.plan .price { display: flex; align-items: baseline; gap: 8px; color: #635d71; font-size: 15px; }
+.plan .price b { font-size: clamp(40px, 3.4vw, 52px); font-weight: 610; letter-spacing: -.05em; color: var(--dusk); }
+.plan p:not(.price) { flex: 1; color: #635d71; line-height: 1.55; font-size: 16px; letter-spacing: -.13px; margin-bottom: 10px; }
+.landing .plan a { align-self: start; height: 46px; padding-inline: 18px; font-size: 15px; gap: 8px; }
+.pricing-note { max-width: 560px; margin: 26px auto 0; color: #635d71; font-size: 15px; line-height: 1.5; text-wrap: balance; }
 
 .questions { border-top: 1px solid #e3dfea; align-items: start; padding-bottom: clamp(70px, 7vw, 100px); }
 .questions summary { list-style: none; }
@@ -353,6 +365,8 @@
   .flock { width: 75px; left: 6%; }
   .feature-section, .questions { grid-template-columns: 1fr; padding-block: 80px; }
   .feature-drawing { max-width: 520px; margin: 0 auto; aspect-ratio: 1.45; }
+  .plans { grid-template-columns: 1fr; max-width: 520px; margin-inline: auto; }
+  .pricing { padding-bottom: 80px; }
   .feature-item button, .questions summary { font-size: 18px; padding-block: 19px; }
   .feature-item p, .questions p { font-size: 16px; }
   .section-title { font-size: 40px; }
@@ -403,6 +417,7 @@
   .demo-note { display: block; font-size: 12px; margin-top: 2px; }
   .demo-note::before { content: ''; }
   .feature-section, .questions { padding-block: 70px; }
+  .pricing { padding-bottom: 70px; }
   .section-title { font-size: clamp(31px, 7.6vw, 39px); }
   .closing { padding-top: 56px; height: 345px; }
   .closing .section-title { font-size: 40px; max-width: 370px; margin-inline: auto; }

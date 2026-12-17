@@ -24,7 +24,8 @@ export async function openLink(token: string) {
 }
 
 export function HostedSignIn({ emailEnabled, link, token }: { emailEnabled: boolean; link?: Link; token?: string }) {
-  const [mode, setMode] = useState<Mode>(link ? 'activate' : 'login')
+  // The site's trial buttons link to #signup; without email delivery there's no sign-up, so it opens sign-in.
+  const [mode, setMode] = useState<Mode>(link ? 'activate' : emailEnabled && location.hash === '#signup' ? 'signup' : 'login')
   const [error, setError] = useState(token && !link ? 'This link is invalid or has expired.' : '')
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)

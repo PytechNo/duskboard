@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, Columns3, Flag, Layers, ListFilter, Menu, Minus,
-  MousePointer2, Play, Plus, RotateCcw, X,
+  ArrowRight, ArrowUpRight, Bot, Check, ChevronDown, Columns3, FileText, Layers, Menu, Minus, MousePointer2, Play, Plus,
+  RotateCcw, Smartphone, X,
 } from 'lucide-react'
 import { Workspace } from './Workspace'
 import { Logotype } from './Logotype'
@@ -9,7 +9,12 @@ import { samplePlan } from './sample'
 import { Panorama } from './Panorama'
 import './landing.css'
 
-const links = [['Live demo', '#demo'], ['Features', '#features'], ['FAQ', '#faq']]
+// The hosted board, on its own subdomain (PLAN.md step 4). #signup opens its sign-up form.
+const board = 'https://board.duskboard.app'
+const trial = board + '/#signup'
+const repo = 'https://github.com/PytechNo/duskboard'
+
+const links = [['Demo', '#demo'], ['How it works', '#how'], ['Pricing', '#pricing'], ['FAQ', '#faq']]
 function Header() {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLButtonElement>(null)
@@ -22,12 +27,12 @@ function Header() {
     <nav id="site-links" className={open ? 'expanded' : ''} aria-label="Page sections">
       {links.map(([text, href]) => <a key={href} href={href} onClick={() => setOpen(false)}>{text}</a>)}
     </nav>
-    <a className="open-app" href="#app">Open app <ArrowUpRight size={17} /></a>
+    <a className="open-app" href={board}>Sign in <ArrowUpRight size={17} /></a>
   </header>
 }
 
 function GetStarted() {
-  return <a className="start-button" href="#app">Get started free <ArrowRight size={19} /></a>
+  return <a className="start-button" href={trial}>Start free trial <ArrowRight size={19} /></a>
 }
 
 function Demo() {
@@ -45,27 +50,36 @@ function Demo() {
 }
 
 const features = [
-  { icon: Layers, label: 'Bring projects together', text: 'See every task on one board. Drag a card to update its status, or group tasks by project to see where things stand.' },
-  { icon: ListFilter, label: 'Decide what comes first', text: 'Sort by urgency or filter down to today’s work. Each task keeps its project label, so you know where it belongs.' },
-  { icon: CalendarDays, label: 'Plan around deadlines', text: 'Give a task a day to work on it or a firm deadline. Only missed deadlines show up in Overdue.' },
+  { icon: FileText, label: 'Plans stay in your repos', text: 'Add two marker lines to a repo’s TODO.md or PLAN.md. Duskboard keeps the tasks between them in step with the board, both ways: tick a box in the file and the board follows.' },
+  { icon: Bot, label: 'Your AI assistants use it too', text: 'Claude Code, Codex, Claude Desktop and other MCP clients list, create and update tasks. Claude on your phone connects by signing in to your board.' },
+  { icon: Smartphone, label: 'Live on every device', text: 'A change on one computer or phone shows up on every open board within a second, as a board, a list or a calendar.' },
 ]
 
 function FeatureDrawing({ index }: { index: number }) {
   return <div className={'feature-drawing sketch-' + index} aria-hidden="true">
     <div className="paper-grain" />
-    {index === 0 ? <div className="mini-board">
+    {index === 0 ? <div className="mini-sync">
+      <div className="md-file">
+        <b><FileText size={14} />TODO.md</b>
+        <span>## Fix checkout flow</span>
+        <span>- [x] Reproduce on Safari</span>
+        <span>- [<i>x</i>] Patch the payment form</span>
+      </div>
+      <div className="synced-card">
+        <span className="tag"><Layers size={14} />Shop</span>Fix checkout flow
+        <span className="count"><span>1/2</span><span>2/2</span></span>
+      </div>
+    </div> : index === 1 ? <div className="mini-agent">
+      <p className="ask">What’s left on checkout?</p>
+      <p className="tool"><Check size={14} />update_task · Patch the payment form → Done</p>
+      <p>That was the last step: Fix checkout flow is done.</p>
+    </div> : <div className="mini-board">
       <div><b><Columns3 size={16} />In progress</b><span className="drop-target" /></div>
       <div><b><Check size={17} />Done</b><span className="drop-target" /></div>
       <div className="moving-card">
         <span><Layers size={15} />Studio</span>Review design brief
         <MousePointer2 size={32} fill="#29243d" color="white" />
       </div>
-    </div> : index === 1 ? <div className="mini-list">
-      {['Send launch email', 'Review design brief', 'Fix checkout flow'].map((title, i) =>
-        <div key={title}><Flag size={17} fill="currentColor" /><strong>{title}</strong>{['Medium', 'High', 'Urgent'][i]}</div>)}
-    </div> : <div className="mini-week">
-      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((name,i) => <div key={name}>{name}<b>{12 + i}</b></div>)}
-      <span>Draft launch email</span><span><Flag size={14} fill="currentColor" />Send email</span>
     </div>}
   </div>
 }
@@ -73,9 +87,9 @@ function FeatureDrawing({ index }: { index: number }) {
 function Features() {
   const [current, setCurrent] = useState(0)
   const [expanded, setExpanded] = useState(true)
-  return <section className="feature-section" id="features">
+  return <section className="feature-section" id="how">
     <div className="feature-copy">
-      <h2 className="section-title">From to do to done.</h2>
+      <h2 className="section-title">How it stays in step.</h2>
       {features.map(({ icon: Icon, label, text }, i) => <div key={label} className="feature-item">
         <button onClick={() => { setExpanded(i !== current || !expanded); setCurrent(i) }}
           aria-expanded={expanded && current === i} aria-controls={'detail-' + i}>
@@ -88,11 +102,35 @@ function Features() {
   </section>
 }
 
+const plans = [
+  { name: 'Self-hosted', price: 'Free', text: 'Everything Duskboard does, on your own server: one small container, free software under the AGPL-3.0.',
+    action: 'Run it with Docker', href: repo + '#run-it-with-docker' },
+  { name: 'Personal', price: '$6', text: 'No server to run. Your board on every device over HTTPS, with backups and updates done for you.',
+    action: 'Start free trial', href: trial },
+  { name: 'Team', price: '$29', text: 'One shared workspace for up to 10 people, at one flat price.', action: 'Start free trial', href: trial },
+]
+
+function Pricing() {
+  return <section className="pricing" id="pricing">
+    <h2 className="section-title">Free to run yourself,<br />or hosted for you.</h2>
+    <div className="plans">{plans.map(({ name, price, text, action, href }) => <article key={name} className="plan">
+      <h3>{name}</h3>
+      <p className="price"><b>{price}</b>{price !== 'Free' && ' a month'}</p>
+      <p>{text}</p>
+      <a className={name === 'Personal' ? 'start-button' : 'try-button'} href={href}
+        aria-label={action + ', ' + name}>{action}<ArrowRight size={17} /></a>
+    </article>)}</div>
+    <p className="pricing-note">Hosted plans start with 7 days free, no credit card. No charge per repo or for AI use: your own
+      assistant does the work.</p>
+  </section>
+}
+
 const questions = [
-  ['Is Duskboard free?', 'Yes. Open the app and start planning without an account or a credit card.'],
-  ['Where are my tasks saved?', 'Your tasks stay in this browser on this device. Export a JSON backup from Settings before clearing browser data or switching devices. Changes to the live demo are temporary.'],
-  ['Can I use it on my phone?', 'Yes. Swipe between columns on the board or use the list and calendar. To move your work between devices, export a backup and import it on the other device. There’s no automatic sync.'],
-  ['Can I plan more than one project?', 'Yes. Add projects from the sidebar, each with its own name, color, and icon. Select a project to focus on it or choose All tasks to see everything together.'],
+  ['Which AI assistants work with it?', 'Any MCP client, such as Claude Code, Codex and Claude Desktop. Claude on the web and on your phone connects by signing in to your board. Agents that only read files can follow the plan in TODO.md.'],
+  ['How do the repo files stay in step?', 'The desktop app syncs every repo on your computer while it’s open, and the MCP server syncs the repo its session works in. Teams get a .duskboard/TODO.md in each clone instead, which Git ignores, so the board never changes what anyone commits.'],
+  ['Does Duskboard run an AI model?', 'No. Your own assistant does the work, so Duskboard never charges for AI use.'],
+  ['Can I use it on my phone?', 'Yes. Open your board in the browser and add it to your home screen. Swipe between columns, or use the list and the calendar.'],
+  ['Can I move from hosted to my own server?', 'Yes. Download your workspace’s database from Settings and run it in the free self-hosted image.'],
 ]
 
 function Questions() {
@@ -114,7 +152,7 @@ export function Landing() {
         observer.unobserve(entry.target)
       }
     }, { threshold: .1 })
-    root.current?.querySelectorAll('.feature-section, .questions, .closing').forEach(section => observer.observe(section))
+    root.current?.querySelectorAll('.feature-section, .pricing, .questions, .closing').forEach(section => observer.observe(section))
     return () => observer.disconnect()
   }, [])
 
@@ -124,16 +162,18 @@ export function Landing() {
         <Panorama />
         <Header />
         <div className="pitch">
-          <h1>All your projects.<br />One clear view.</h1>
-          <p>Duskboard brings tasks, priorities, and deadlines together in one simple workspace.</p>
+          <h1>One board across<br />every repo.</h1>
+          <p>Your AI agents read the plan in each repo’s TODO.md. You read it on your phone. Duskboard keeps them the same.</p>
           <div className="pitch-actions">
             <GetStarted />
             <a href="#demo" className="try-button"><Play size={16} fill="currentColor" />Try live demo</a>
           </div>
+          <small className="trial-note">7 days free · No credit card</small>
         </div>
       </div>
       <Demo />
       <Features />
+      <Pricing />
       <Questions />
       <div className="closing">
         <Panorama evening />
@@ -144,7 +184,7 @@ export function Landing() {
     <footer className="site-footer">
       <a href="#top" className="site-brand" aria-label="Back to top"><Logotype /></a>
       <nav aria-label="Footer">{links.map(([text, href]) => <a key={href} href={href}>{text}</a>)}</nav>
-      <a href="#app">Open app <ArrowUpRight size={16} /></a>
+      <a href={board}>Sign in <ArrowUpRight size={16} /></a>
     </footer>
   </div>
 }

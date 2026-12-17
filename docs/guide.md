@@ -198,6 +198,7 @@ Repos without a block can still use **repo_changes** and **mark_synced** to hand
 ## Without a server
 
 `npm run build` also makes `site/index.html`, a single file with the landing page, a demo and a board that keeps its
-tasks in that browser. It doesn't sync with a server, repo files or other devices. Use the gear beside your name and
-choose **Export backup** before moving the file, changing browsers or clearing browser data; **Import** in another
-board replaces that whole board with the backup. A backup imported into a server's board moves it there.
+tasks in that browser: add `#app` to the file's address to open the board. It doesn't sync with a server, repo files or
+other devices. Use the gear beside your name and choose **Export backup** before moving the file, changing browsers or
+clearing browser data; **Import** in another board replaces that whole board with the backup. A backup imported into a
+server's board moves it there.

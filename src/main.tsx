@@ -51,7 +51,7 @@ function Home({ startingPlan, version }: { startingPlan: Plan; version?: number 
     return () => window.removeEventListener('hashchange', route)
   }, [])
   useLayoutEffect(() => {
-    document.title = inApp ? 'Duskboard' : 'Duskboard — All your projects in one clear view'
+    document.title = inApp ? 'Duskboard' : 'Duskboard — One task board across every repo'
     if (inApp) window.scrollTo(0, 0)
     else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
   }, [inApp])

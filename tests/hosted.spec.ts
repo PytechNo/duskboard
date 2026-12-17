@@ -11,8 +11,8 @@ test('sign up by email, create a team and switch back to Personal', async ({ pag
     TEST_OUTBOX: outbox, NODE_OPTIONS: '--import=' + new URL('./mail.mjs', import.meta.url).href,
     RESEND_API_KEY: 'test', DUSKBOARD_FROM: 'test@example.org' })
   try {
-    await page.goto(server.url)
-    await page.getByText('Start free trial').click()
+    // The site's trial button opens the sign-up form directly.
+    await page.goto(server.url + '/#signup')
     await page.getByLabel('Email').fill('new@example.org')
     await page.getByRole('button', { name: 'Email me a sign-up link' }).click()
     await expect(page.getByRole('status')).toContainText('Follow the link')
