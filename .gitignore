@@ -11,3 +11,4 @@ hosted.json
 *.db-shm
 data/
 out/
+video/assets/private/

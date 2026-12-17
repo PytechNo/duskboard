@@ -12,3 +12,4 @@ playwright-report
 *.db-*
 hosted.json
 out
+video

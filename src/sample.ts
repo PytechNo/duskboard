@@ -1,7 +1,6 @@
 import { dayKey, offset, type Plan, type Task } from './model'
 
-export function samplePlan(): Plan {
-  const today = dayKey()
+export function samplePlan(today = dayKey()): Plan {
   function task(id: string, title: string, project: string, status: Task['status'], priority: Task['priority'],
     days: number, steps: string[] = []): Task {
     const date = offset(today, days)

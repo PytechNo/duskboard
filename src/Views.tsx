@@ -45,7 +45,7 @@ function TaskMenu({ task }: { task: Task }) {
   </Menu.Root>
 }
 
-function TaskInfo({ task, list = false }: { task: Task; list?: boolean }) {
+export function TaskInfo({ task, list = false }: { task: Task; list?: boolean }) {
   const { projects, today, edit, save } = useContext(TaskContext)
   const project = projects.find(p => p.id === task.project)!
   const done = task.status === 'Done'

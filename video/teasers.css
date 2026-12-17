@@ -1,0 +1,51 @@
+/* 9:16 at 3x. Safe edges are x=65..940 and y=269..1248 in the encoded file. */
+.social { position: absolute; inset: 22px; }
+.social.vertical { inset: 91px 48px 226px 23px; }
+.safe { position: absolute; inset: 0 0 60px; display: flex; flex-direction: column; justify-content: center; }
+.social .captions { bottom: 0; }
+.social .captions > div { font-size: 18px; padding: 9px 15px; }
+.vertical .captions > div { font-size: 15px; padding: 8px 12px; }
+.social .agent { height: 89px; border-radius: 13px; }
+.vertical .agent { height: 77px; padding: 9px 11px; }
+.vertical .short .chip { font-size: 12px; letter-spacing: -.36px; gap: 2px; padding: 4px; height: 32px; margin-top: 8px; }
+.social .compact { margin: 0; height: 193px; }
+.social .compact .target, .social .compact .card.flying { width: calc(100% - 10px); left: 5px; }
+.social .swipe-page { padding-inline: 5px; }
+.social .compact .board { overflow: visible; }
+.social .compact .column-head { background: transparent; }
+.file-edit .compact { overflow: visible; }
+.file-edit .compact .target { width: 100%; left: 0; }
+.vertical .compact { height: 179px; }
+.vertical .compact .column-head { min-height: 43px; }
+.vertical .compact .card.flying, .vertical .compact .target { top: 43px; }
+.social .todo { font-size: 19px; }
+.social .code { padding: 14px 18px 20px; }
+.social .panel-head { padding: 13px 18px; }
+.social .agent .panel-head { padding: 0; }
+.vertical .todo { font-size: 15px; }
+.vertical .code { padding: 10px 13px 18px; }
+.social .projects-crop { height: 269px; overflow: hidden; }
+.social .projects-crop .board { gap: 8px; }
+.social .projects-crop .column-head { min-height: 43px; background: transparent; }
+.social .projects-crop .column-head h2 { font-size: 15px; gap: 4px; }
+.social .projects-crop :is(.icon-btn, .add-here, .count, .priority-btn, .repos) { display: none; }
+.social .projects-crop .card-slot { padding-bottom: 8px; }
+.social .projects-crop .card { padding: 9px; }
+.social .projects-crop .project-tag { font-size: 14px; }
+.social .projects-crop .task-title { font-size: 16px; margin: 6px 0; line-height: 1.15; min-height: 29px; }
+.social .projects-crop .card-meta { font-size: 14px; gap: 4px; }
+.vertical .projects-crop { height: 255px; }
+.vertical .projects-crop .card { padding: 7px; }
+.vertical .projects-crop .card-meta { font-size: 13px; }
+.vertical .projects-crop .task-title { font-size: 15px; min-height: 26px; }
+.social .trust { padding: 0; }
+.social .trust .wordmark { margin-bottom: 25px; font-size: 27px; }
+.social .trust h1 { font-size: 32px; }
+.stage:has(.social) .sun-disc { right: 17%; bottom: 15%; width: 21%; }
+.stage:has(.vertical) .horizon svg { height: 18%; width: 150%; left: -32%; }
+.stage:has(.vertical) .sun-disc { bottom: 10%; }
+.stage:not(.night):has(.vertical) .horizon { opacity: .56; }
+.social-end { inset: 0; }
+.social-end .wordmark { font-size: 36px; }
+.social-end .end-details { font-size: 22px; margin-top: 13px; gap: 16px; }
+.social-end .trial-copy { padding: 5px 15px; border-radius: 30px; background: white; color: var(--iris); font-size: 16px; font-weight: 610; }
