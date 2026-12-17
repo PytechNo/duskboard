@@ -128,6 +128,9 @@ const collision: CollisionDetection = args => {
 export function Board({ sections, query }: { sections: Section[]; query: string }) {
   const { group, tasks, today, reorder, order, projects } = useContext(TaskContext)
   const [active, setActive] = useState<Task>()
+  // A board drag replayed from the system's file drag (below) shows no card of its own: the system keeps drawing the
+  // file's image over the window, and the page can't hide that.
+  const [replayed, setReplayed] = useState(false)
   const board = useRef<HTMLDivElement>(null)
   // Desktop app: a card dragged past the window's edge leaves the board and carries on as DragOut's Markdown file drag.
   const out = useRef<Task | undefined>(undefined)
@@ -199,7 +202,7 @@ export function Board({ sections, query }: { sections: Section[]; query: string 
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 260, tolerance: 7 } }))
   return <DndContext sensors={sensors} collisionDetection={collision}
-    onDragStart={e => setActive(tasks.find(t => t.id === e.active.id))}
+    onDragStart={e => { setActive(tasks.find(t => t.id === e.active.id)); setReplayed(!e.activatorEvent.isTrusted) }}
     onDragCancel={() => setActive(undefined)}
     onDragEnd={({ over }) => {
       setActive(undefined)
@@ -217,7 +220,7 @@ export function Board({ sections, query }: { sections: Section[]; query: string 
       {sections.map(section => <Column section={section} key={section.key} active={active} />)}
     </div>
     <DragOverlay dropAnimation={null}>
-      {active && <article className="card ghost"><TaskInfo task={active} /></article>}
+      {active && !replayed && <article className="card ghost"><TaskInfo task={active} /></article>}
     </DragOverlay>
   </DndContext>
 }
