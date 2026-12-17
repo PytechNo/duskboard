@@ -69,11 +69,13 @@ export function shortDate(date: string, today: string, relative = true) {
 export const onBoard = (task: Task, today: string) => task.status !== 'Done' || task.completed >= offset(today, -14)
 export const overdue = (task: Task, today: string) =>
   task.status !== 'Done' && task.dateKind === 'Deadline' && !!task.date && task.date < today
+export const carriedOver = (task: Task, today: string) =>
+  task.status !== 'Done' && task.dateKind === 'Planned' && !!task.date && task.date < today
 
 export function inScope(task: Task, scope: string, today: string) {
   switch (scope) {
     case 'All tasks': return true
-    case 'Today': return task.status !== 'Done' && task.date === today
+    case 'Today': return task.status !== 'Done' && task.date === today || carriedOver(task, today)
     case 'Upcoming': return task.status !== 'Done' && task.date > today
     case 'Overdue': return overdue(task, today)
     case 'Completed': return task.status === 'Done'

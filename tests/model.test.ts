@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  applyAgent, applyDiff, assignGroup, inScope, monthGrid, moveTask, newTask, noFilters, offset, onBoard, overdue, parsePlan, planDiff, profileBoard,
+  applyAgent, applyDiff, assignGroup, carriedOver, inScope, monthGrid, moveTask, newTask, noFilters, offset, onBoard, overdue, parsePlan, planDiff, profileBoard,
   renameRepo, repoId, reposFromNotes, sectionsFor, setStatus, taskChanges, taskFileName, taskMarkdown, visibleTasks, type Plan, type Project, type Task,
 } from '../src/model'
 import { initialPlan } from '../src/seed'
@@ -21,6 +21,18 @@ test('only unfinished deadlines go overdue, even when planned work slips', () =>
   assert.equal(overdue(done, today), false)
   assert.equal(done.completed, today)
   assert.deepEqual(setStatus(done, port.status, today), port)
+})
+
+test('unfinished planned tasks from past days carry over into Today', () => {
+  const later = offset(today, 3)
+  assert.equal(carriedOver(planned, today), false)
+  assert.equal(carriedOver(planned, later), true)
+  assert.equal(inScope(planned, 'Today', later), true)
+  // Finished, undated and deadline tasks don't: a missed deadline is in Overdue.
+  for (const task of [setStatus(planned, 'Done', today), { ...planned, date: '' }, port]) {
+    assert.equal(carriedOver(task, later), false)
+    assert.equal(inScope(task, 'Today', later), false)
+  }
 })
 
 test('calendar uses complete Monday-start local weeks across leap years and DST', () => {

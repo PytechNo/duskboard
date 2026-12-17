@@ -18,7 +18,8 @@ How the board works day to day. To install it, see the [README](../README.md).
   `github.com/you/app, github.com/you/site`), or by folder name for a repo without a remote. Cards show each one's last
   part, with the full ids on hover, and search includes them.
 - Choose **Deadline** for a due date or **Planned** for a day you want to work on the task. **Today** and **Upcoming**
-  show unfinished tasks with either date type. Only unfinished tasks past a deadline appear in **Overdue**.
+  show unfinished tasks with either date type. Only unfinished tasks past a deadline appear in **Overdue**. Unfinished
+  **Planned** tasks from past days stay in **Today**, marked **Carried over**, with the planned day on hover.
 - Boards and lists show finished tasks for 14 days after they're done. Older ones are kept, in **Completed**, the
   calendar and search results.
 - **Sign out** is under the gear → **Settings**. After five wrong passwords for one name, that name is blocked for
