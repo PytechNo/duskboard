@@ -638,8 +638,9 @@ test("each person's drift counts what their own copies of a repo don't show, who
   await sync(bob, bobs)
   assert.deepEqual(await alice.drift(), {})
 
-  // The same folder in another spelling is the same copy. A server from before copies were recorded syncs as before.
-  assert.equal(cloneId(desk.toUpperCase()), cloneId(desk))
+  // The same folder in another spelling is the same copy, except on Linux, where it is another folder. A server from
+  // before copies were recorded syncs as before.
+  assert.equal(cloneId(desk.toUpperCase()) === cloneId(desk), process.platform !== 'linux')
   assert.notEqual(cloneId(laptop), cloneId(desk))
   const older: typeof fetch = async (input, init) =>
     new URL(String(input)).pathname === '/api/synced' ? new Response('{"error":"Not found."}', { status: 404 }) : fetch(input, init)
