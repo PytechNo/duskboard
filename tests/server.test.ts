@@ -22,6 +22,22 @@ async function start(t: { after: (fn: () => void) => void }, dir?: string) {
 }
 const json = async (response: Promise<Response>) => (await response).json()
 
+test('the public site address shows the landing page and sends everything else to the board', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-server-'))
+  const { url, stop } = await serve(dir, { DUSKBOARD_SITE: 'https://site.example', DUSKBOARD_ORIGIN: 'https://board.example' })
+  t.after(stop)
+  const site = { 'x-forwarded-host': 'Site.example' }
+  const landing = await fetch(url + '/', { headers: site })
+  assert.equal(landing.status, 200)
+  assert.ok(!(await landing.text()).includes('<meta name="duskboard-server">'))
+  for (const [method, path] of [['GET', '/api/plan?view=1'], ['POST', '/agent'], ['GET', '/.well-known/oauth-authorization-server']]) {
+    const moved = await fetch(url + path, { method, headers: site, redirect: 'manual' })
+    assert.equal(moved.status, 308)
+    assert.equal(moved.headers.get('location'), 'https://board.example' + path)
+  }
+  assert.ok((await (await fetch(url + '/')).text()).includes('<meta name="duskboard-server">'))
+})
+
 test('the server keeps one board for signed-in people and AI tokens, and sends every change live', async t => {
   const { dir, url, cli, get, post } = await start(t)
 

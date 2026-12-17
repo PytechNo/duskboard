@@ -32,6 +32,11 @@ const hosted = folder && (await import('./hosted.js')).openHosted(path.resolve(f
 const db = hosted ? hosted.db : local.board.db
 // A self-hosted server may also set DUSKBOARD_ORIGIN, its public address. Without it, OAuth uses the address each request came to.
 const grants = hosted ? hosted.grants : oauth(db, { configuredOrigin: env.DUSKBOARD_ORIGIN && new URL(env.DUSKBOARD_ORIGIN).origin })
+// The public site's address, when this server is also the site: its / shows the landing page, and the rest of it moves
+// to the board's address.
+const siteHost = env.DUSKBOARD_SITE && new URL(env.DUSKBOARD_SITE).host
+if (siteHost && (!env.DUSKBOARD_ORIGIN || new URL(env.DUSKBOARD_ORIGIN).host === siteHost))
+  throw new Error('With DUSKBOARD_SITE, set DUSKBOARD_ORIGIN to the board\'s own address, such as https://board.example.com.')
 const { version } = JSON.parse(readFileSync(path.join(here, '../package.json'), 'utf8'))
 
 if (command === 'add-user' && name) {
@@ -235,6 +240,13 @@ function serve() {
     res.setHeader('referrer-policy', 'no-referrer')
     let url
     try { url = new URL(req.url, 'http://host') } catch { return res.writeHead(400).end() }
+    if (siteHost && (req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host)?.toLowerCase() === siteHost) {
+      if (req.method !== 'GET' || url.pathname !== '/' && url.pathname !== '/index.html')
+        return res.writeHead(308, { location: new URL(env.DUSKBOARD_ORIGIN).origin + req.url }).end()
+      if (!existsSync(site)) return res.writeHead(404).end('Build the app first: npx vite build')
+      // Without the server mark, the page is the landing page.
+      return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }).end(readFileSync(site))
+    }
     try {
       if (await grants.handle(req, res, url)) return
       if (url.pathname === '/mcp') return await mcp(req, res)
