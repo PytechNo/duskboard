@@ -365,9 +365,10 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
           <FolderGit2 size={15} />{claim.file} in {claim.path.split(/[\\/]/).pop()} has tasks that aren't on this board, so it
           isn't syncing. Choosing this board takes them out of the file; they stay on their own board.
           <button className="text-btn" disabled={hosted?.readOnly} onClick={() => claimPlanningBlock(claim)}>Sync it with this board</button></p>)}
-        {behind.length > 0 && <p className="drift" title={"Board changes these repositories' files don't show yet. The desktop " +
-          "app syncs the opted-in Duskboard block in TODO.md or PLAN.md.\n" + behind.map(r => `${r}: ${drift[r]}`).join('\n')}>
-          <FolderGit2 size={15} />Not in the repo files yet: {behind.map(r => `${r.split('/').pop()} (${drift[r]})`).join(', ')}</p>}
+        {behind.length > 0 && <p className="drift" title={"Board changes that the planning files on your computers don't show " +
+          "yet. Each computer's desktop app writes them while it runs, so a closed app or a paused sync leaves its copy behind. " +
+          "A repo you don't sync counts the changes no one's sync or AI has handled.\n" + behind.map(r => `${r}: ${drift[r]}`).join('\n')}>
+          <FolderGit2 size={15} />Not in your planning files yet: {behind.map(r => `${r.split('/').pop()} (${drift[r]})`).join(', ')}</p>}
       </header>
       <TaskContext.Provider value={{ projects: board.projects, tasks: plan.tasks, today, group, order, edit: setEditor,
         save, remove, duplicate, add, reorder: tasks => commit({ ...plan, tasks }, 'Task moved') }}>

@@ -209,7 +209,9 @@ The local MCP server syncs the repo its session runs in, when it
 starts and after each tool call. Apps connected over the web at `/mcp` don't sync files: their changes reach a repo's
 block the next time the desktop app or a local MCP server syncs it. Sync pauses while Git is in the middle of a merge,
 rebase, cherry-pick, revert or bisect, and only a repo's main checkout syncs, never a linked worktree. Each block
-belongs to the board it first synced with, and other boards leave it alone.
+belongs to the board it first synced with, and other boards leave it alone. The board's **Not in your planning files
+yet** counts what your own copies of each repo don't show, on each of your computers, so a teammate's sync doesn't
+clear it for you.
 
 **Repo planning files** in Settings chooses where repos keep the board's tasks. **On each computer, ignored by Git**,
 the default for teams, has the desktop app write them to `.duskboard/TODO.md` in each clone and add `/.duskboard/` to

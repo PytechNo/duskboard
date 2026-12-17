@@ -150,6 +150,8 @@ test('two workspaces isolate streams, sessions, tokens and repo changes, includi
   for (const tool of ['create_task', 'update_task', 'mark_synced', 'rename_repo'])
     assert.equal((await post('/agent', { tool }, bearer)).status, 402)
   assert.equal((await post('/api/planning-edits', {}, bearer)).status, 402)
+  // A copy's sync record changes nothing on the board, so it still goes in.
+  assert.equal((await post('/api/synced', { clones: [{ id: 'copy-of-a-repo', version: null }] }, bearer)).status, 204)
   assert.ok((await agent(bearer, 'list_tasks')).value)
   const expired = await cookie(post('/api/switch', { workspace: alice.id }, team))
   assert.equal((await post('/api/changes', {}, expired)).status, 402)

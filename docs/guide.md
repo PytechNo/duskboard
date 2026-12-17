@@ -185,8 +185,15 @@ Use **Show Duskboard** to reopen it and **Quit Duskboard** to stop background sy
 and retries on the next check. The MCP server syncs its session's own checkout when it starts and after each tool call,
 unless it's a linked worktree. You decide when to commit planning file changes.
 
-The board's drift count tracks pending changes for each repository. A sync acknowledges the changes reflected in the
-block. Repos without a block can still use **repo_changes** and **mark_synced** to handle changes by hand.
+**Not in your planning files yet** on the board counts, for each repository, the board changes that your own copies
+of it don't show. Each copy of a repo that syncs, on each of your computers, records the board version its planning
+files show, so a copy whose desktop app is closed, or whose sync is paused, keeps its count until it catches up, whoever
+else has synced. Teammates' copies don't count toward yours. A copy that hasn't synced in 30 days stops counting, and
+so does one whose planning files no longer have a block of this board. The server gets each copy as a hash of its
+computer and folder, never their names.
+
+A repo none of your copies sync counts the changes that no sync has reflected and no AI has marked handled, as before.
+Repos without a block can still use **repo_changes** and **mark_synced** to handle changes by hand.
 
 ## Without a server
 

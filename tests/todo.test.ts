@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { newTask, type Task } from '../src/model'
 import { blockOwner, claimTodo, parseTodo, syncTodo } from '../src/todo'
 import { serve } from './serve'
@@ -407,17 +409,19 @@ test("a block syncs only with its own board, and one that may be another board's
   assert.deepEqual((await team.plan()).plan.tasks.find((t: Task) => t.id === ship.id).items, [items[0], { ...items[1], checked: true }])
 
   // A filled block from before boards had ids may be another board's: that board only reads, and the person chooses.
+  // It records only that this copy has no block of its own.
   const legacy = (await todo()).replace(/^<!-- duskboard:start v2 board=\w+:/m, '<!-- duskboard:start:')
   await writeFile(file, legacy)
   const routes: string[] = []
   const counted: typeof fetch = (input, init) => {
-    routes.push(new URL(String(input)).pathname + (init?.body ? ' ' + JSON.parse(String(init.body)).tool : ''))
+    const body = init?.body && JSON.parse(String(init.body))
+    routes.push(new URL(String(input)).pathname + (body?.tool ? ' ' + body.tool : body?.clones ? ' ' + JSON.stringify(body.clones.map((c: { version: unknown }) => c.version)) : ''))
     return fetch(input, init)
   }
   const message = `${repo}: TODO.md has tasks that aren't on this board, so Duskboard won't sync it here until someone ` +
     'chooses this board for it in the desktop app, or empties its block.'
   assert.deepEqual(await sync(personal, counted), { ...clear, claims: [{ path: repo, file: 'TODO.md', message }] })
-  assert.deepEqual(routes, ['/agent repo_changes', '/api/plan'])
+  assert.deepEqual(routes, ['/agent repo_changes', '/api/plan', '/api/synced [null]'])
   assert.equal(await todo(), legacy)
   // The board that has every task in it takes it without asking.
   assert.deepEqual((await sync(team)).claims, [])
@@ -534,4 +538,117 @@ test("a board that keeps planning files local gives each clone its own, which Gi
   const tree = await syncTodos({ address: url, token }, [{ path: join(dir, 'tree'), names: ['app'] }], today)
   assert.deepEqual(tree, clear)
   assert.deepEqual(await readdir(join(dir, 'tree')), ['.git'])
+})
+
+test("each person's drift counts what their own copies of a repo don't show, whoever else has synced", async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-copies-'))
+  const { url, cli, stop } = await serve(join(dir, 'server'))
+  t.after(stop)
+  cli('add-user', 'alice')
+  cli('add-user', 'bob')
+  const person = (name: string) => {
+    const token = cli('add-token', name)
+    const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token }
+    return {
+      token,
+      call: async (tool: string, args: object) =>
+        (await (await fetch(url + '/agent', { method: 'POST', headers, body: JSON.stringify({ tool, args }) })).json()).value,
+      drift: async () => (await (await fetch(url + '/api/plan', { headers })).json()).drift,
+      // Every drift the page's live updates bring, in order.
+      events: async () => {
+        const reader = (await fetch(url + '/api/events', { headers })).body!.pipeThrough(new TextDecoderStream()).getReader()
+        t.after(() => reader.cancel())
+        const drifts: Record<string, number>[] = []
+        void (async () => {
+          let buffer = ''
+          for (;;) {
+            const { value, done } = await reader.read()
+            if (done) return
+            buffer += value
+            while (buffer.includes('\n\n')) {
+              const [event, ...rest] = buffer.split('\n\n')
+              buffer = rest.join('\n\n')
+              if (event.startsWith('data: ')) drifts.push(JSON.parse(event.slice(6)).drift)
+            }
+          }
+        })().catch(() => undefined)
+        return drifts
+      },
+    }
+  }
+  const alice = person('alice')
+  const bob = person('bob')
+  await alice.call('create_task', { title: 'First save, not logged' })
+  const { task: ship } = await alice.call('create_task', { title: 'Ship the app', repos: ['app'] })
+  const copy = async (name: string) => {
+    const path = join(dir, name, 'app')
+    await mkdir(join(path, '.git'), { recursive: true })
+    await writeFile(join(path, 'TODO.md'), emptyTodo)
+    return path
+  }
+  const desk = await copy('alice-desk')
+  const laptop = await copy('alice-laptop')
+  const bobs = await copy('bob')
+  const worker = '../electron/todo.js'
+  const { cloneId, syncTodos } = await import(worker)
+  const sync = async (who: typeof alice, path: string, send: typeof fetch = fetch) =>
+    syncTodos({ address: url, token: who.token, fetch: send }, [{ path, names: ['app'] }], today)
+  const clear = { failures: [], claims: [] }
+  for (const [who, path] of [[alice, desk], [alice, laptop], [bob, bobs]] as const)
+    assert.deepEqual({ ...await sync(who, path), messages: [] }, { ...clear, messages: [] })
+  assert.deepEqual([await alice.drift(), await bob.drift()], [{}, {}])
+
+  // A change waits on everyone's copies. Bob's sync handles it for Bob, while Alice's copies still don't show it, live too.
+  const live = await alice.events()
+  const settled = async (drift: object) => {
+    for (let i = 0; i < 40 && !isDeepStrictEqual(live.at(-1), drift); i++) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(live.at(-1), drift)
+  }
+  await settled({})
+  await bob.call('update_task', { id: ship.id, title: 'Ship the app today' })
+  await settled({ app: 1 })
+  assert.deepEqual([await alice.drift(), await bob.drift()], [{ app: 1 }, { app: 1 }])
+  const before = live.length
+  await sync(bob, bobs)
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.ok(live.length > before)
+  assert.deepEqual(new Set(live.slice(before).map(drift => JSON.stringify(drift))), new Set(['{"app":1}']))
+  assert.deepEqual([await alice.drift(), await bob.drift()], [{ app: 1 }, {}])
+
+  // Alice's count follows her copy furthest behind.
+  await sync(alice, desk)
+  assert.deepEqual(await alice.drift(), { app: 1 })
+  await sync(alice, laptop)
+  await settled({})
+  assert.deepEqual(await alice.drift(), {})
+
+  // A copy without a block of this board stops counting, and so does one that hasn't synced in 30 days.
+  await alice.call('update_task', { id: ship.id, title: 'Ship it' })
+  await sync(alice, desk)
+  assert.deepEqual(await alice.drift(), { app: 1 })
+  await writeFile(join(laptop, 'TODO.md'), '# Notes\n')
+  await sync(alice, laptop)
+  assert.deepEqual(await alice.drift(), {})
+  await alice.call('update_task', { id: ship.id, title: 'Ship it now' })
+  assert.deepEqual(await alice.drift(), { app: 1 })
+  const db = new DatabaseSync(join(dir, 'server', 'test.db'))
+  db.prepare('UPDATE clones SET seen = 0 WHERE id = ?').run(cloneId(desk))
+  db.close()
+  // Then the repo counts what no sync has handled, as for someone without copies.
+  await sync(bob, bobs)
+  assert.deepEqual(await alice.drift(), {})
+
+  // The same folder in another spelling is the same copy. A server from before copies were recorded syncs as before.
+  assert.equal(cloneId(desk.toUpperCase()), cloneId(desk))
+  assert.notEqual(cloneId(laptop), cloneId(desk))
+  const older: typeof fetch = async (input, init) =>
+    new URL(String(input)).pathname === '/api/synced' ? new Response('{"error":"Not found."}', { status: 404 }) : fetch(input, init)
+  await alice.call('update_task', { id: ship.id, title: 'Ship it today' })
+  assert.deepEqual((await sync(alice, desk, older)).failures, [])
+  const synced = (body: unknown) => fetch(url + '/api/synced', { method: 'POST', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + alice.token } })
+  assert.equal((await synced({ clones: [{ id: 'short', names: ['app'], version: 1 }] })).status, 400)
+  assert.equal((await synced({ clones: [{ id: cloneId(desk), names: ['app'], version: 999 }] })).status, 400)
+  assert.equal((await synced({ clones: [{ id: cloneId(desk), names: [], version: 1 }] })).status, 400)
+  assert.equal((await synced({ clones: [{ id: cloneId(desk), version: null }] })).status, 204)
 })

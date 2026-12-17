@@ -30,25 +30,26 @@ export function openWorkspace(file, hosted = false) {
     board.db.exec('PRAGMA max_page_count = ' + Math.floor(50 * 1024 ** 2 / size))
   }
   const streams = new Map()
-  const snapshot = () => ({ plan: board.load() ?? blankPlan, version: board.version(), drift: board.drift(), board: board.id })
+  // Drift is each person's own: what their copies of each repo don't show yet.
+  const snapshot = user => ({ plan: board.load() ?? blankPlan, version: board.version(), drift: board.drift(user?.user), board: board.id })
   // Recheck on every delivery as well as on heartbeat. A switch, password reset or membership
   // change invalidates an open stream before another board can reach it.
   function send(data) {
-    for (const [res, valid] of streams) {
+    for (const [res, { valid, user }] of streams) {
       if (!valid()) { streams.delete(res); res.end() }
-      else res.write(data)
+      else res.write(typeof data === 'function' ? data(user) : data)
     }
   }
-  function subscribe(res, valid, build) {
-    const initial = JSON.stringify({ ...snapshot(), build })
+  function subscribe(res, valid, build, user) {
+    const initial = JSON.stringify({ ...snapshot(user), build })
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
     res.write('data: ' + initial + '\n\n')
-    streams.set(res, valid)
+    streams.set(res, { valid, user })
     res.once('close', () => { streams.delete(res); workspace.used = Date.now() })
   }
   const workspace = {
     board, snapshot, subscribe, used: Date.now(),
-    broadcast: event => send('data: ' + JSON.stringify({ ...event, drift: board.drift() }) + '\n\n'),
+    broadcast: event => send(user => 'data: ' + JSON.stringify({ ...event, drift: board.drift(user?.user) }) + '\n\n'),
     heartbeat: () => send(': ping\n\n'),
     idle: () => !streams.size && Date.now() - workspace.used >= 3600e3,
     backup: (dir, name) => backup(board.db, dir, name),

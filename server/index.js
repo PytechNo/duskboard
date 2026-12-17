@@ -118,7 +118,7 @@ function agent({ board, broadcast }, user, tool, args = {}) {
 function boardRoutes(workspace) {
   const { board, snapshot, broadcast } = workspace
   return {
-    'GET /api/plan': (_body, user) => ({ value: { ...snapshot(), planningFiles: planningFiles(board, user),
+    'GET /api/plan': (_body, user) => ({ value: { ...snapshot(user), planningFiles: planningFiles(board, user),
       ...(hosted && user.session && { hosted: hosted.summary(user) }) } }),
     'GET /api/planning-files': (_body, user) => ({ value: { planningFiles: planningFiles(board, user) } }),
     // A person's choice for the whole board, never an AI token's, and on a team, the owner's. Blocks already in tracked
@@ -130,6 +130,18 @@ function boardRoutes(workspace) {
       if (!['local', 'tracked'].includes(body.planningFiles)) throw fail(400, "Choose 'local' or 'tracked'.")
       board.setPlanningFiles(body.planningFiles)
       return { value: { planningFiles: body.planningFiles } }
+    },
+    // Sync on a computer: the board version each copy of a repo now shows, or null for one with no block of this board.
+    // Each copy is a hash of its computer and folder, so the server learns neither.
+    'POST /api/synced': (body, user) => {
+      const clones = body.clones
+      const valid = clone => clone && typeof clone === 'object' && typeof clone.id === 'string' && /^[\w-]{8,64}$/.test(clone.id)
+        && (clone.version === null || Number.isInteger(clone.version) && clone.version >= 0 && clone.version <= board.version()
+          && Array.isArray(clone.names) && clone.names.length >= 1 && clone.names.length <= 20
+          && clone.names.every(name => typeof name === 'string' && name.length >= 1 && name.length <= 200))
+      if (!Array.isArray(clones) || clones.length > 500 || !clones.every(valid)) throw fail(400, 'Send each copy with its id, names and version.')
+      if (board.clonesSynced(user.user, clones)) broadcast({})
+      return { status: 204 }
     },
     // A diff from planDiff, merged into the stored board. Anything that would break the board is refused.
     'POST /api/changes': body => {
@@ -287,12 +299,13 @@ function serve() {
               const current = auth.who(req)
               return current && current.workspace?.id === user.workspace?.id
             }
-            return workspace.subscribe(res, valid, existsSync(site) ? page().build : undefined)
+            return workspace.subscribe(res, valid, existsSync(site) ? page().build : undefined, user)
           }
           const route = boardRoutes(workspace)[key]
           if (!route) throw fail(404, 'Not found.')
+          // A copy of a repo still records its syncs: that changes nothing on the board.
           if (hosted && req.method === 'POST' && !(url.pathname === '/agent' && ['list_tasks', 'repo_changes'].includes(body.tool))
-            && hosted.summary(user).readOnly) throw fail(402, 'This workspace is read-only.')
+            && url.pathname !== '/api/synced' && hosted.summary(user).readOnly) throw fail(402, 'This workspace is read-only.')
           out = route(body, user)
         }
       }

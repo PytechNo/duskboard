@@ -1,8 +1,9 @@
 // Reconcile each local repository's Duskboard blocks with the board: the one in its TODO.md or PLAN.md, and the one in
 // the clone's own .duskboard/TODO.md, which Git ignores.
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { dayKey, onBoard } from '../src/model.ts'
@@ -49,7 +50,7 @@ function requester({ address, token, cookie, fetch: send = fetch }) {
       body: body && JSON.stringify(body),
     })
     if (!response.ok) throw Object.assign(new Error(`Duskboard's server answered ${response.status}.`), { status: response.status })
-    return response.json()
+    return response.status === 204 ? undefined : response.json()
   }
 }
 
@@ -117,6 +118,15 @@ function createLocal(dir, git, board, today) {
   return local(dir)
 }
 
+// One copy of a repo, the same for the desktop app and every MCP server on this computer, and different on another
+// computer with the same folders. A hash, so the server learns neither the computer nor the folder.
+export function cloneId(dir) {
+  let where = path.resolve(dir)
+  try { where = realpathSync.native(where) } catch { /* gone: its record is forgotten in 30 days */ }
+  if (process.platform !== 'linux') where = where.toLowerCase()
+  return createHash('sha256').update(os.hostname() + '\0' + where).digest('base64url').slice(0, 22)
+}
+
 // The planning-edits route names the file a change came from.
 const sourceName = ({ name, local }) => local ? localName : name.toLowerCase() === 'todo.md' ? 'TODO.md' : 'PLAN.md'
 
@@ -145,8 +155,8 @@ export async function syncTodos(connection, repos, today = dayKey()) {
   const failures = []
   const claims = []
   const tasksForRepo = (repo, plan) => plan.tasks.filter(task => task.repos.some(repoName => repo.names.includes(repoName)))
-  // One block. Gives the repo's changes the block now reflects, 'skip' for another board's block, or false when it failed
-  // or waits for Git.
+  // One block. Gives the repo's changes the block now reflects and the board version it shows, 'skip' for another
+  // board's block, or false when it failed or waits for Git.
   async function syncBlock(repo, git, planning) {
     try {
       const { name, file, text } = planning
@@ -161,9 +171,10 @@ export async function syncTodos(connection, repos, today = dayKey()) {
       const owner = board && blockOwner(block, board, new Set(snapshot.plan.tasks.map(task => task.id)))
       if (owner === 'other') return 'skip'
       if (owner === 'unclear') { claims.push({ path: repo.path, file: name, message: unclear(repo.path, name) }); return 'skip' }
-      let result, changes
+      let result, changes, version
       for (let attempt = 0; attempt < 3; attempt++) {
         snapshot ??= await load()
+        version = snapshot.version
         changes = snapshot.changes.filter(change => repo.names.includes(change.repo))
         result = syncTodo(text, tasksForRepo(repo, snapshot.plan), today, board)
         if (!result.edits.length) break
@@ -172,6 +183,7 @@ export async function syncTodos(connection, repos, today = dayKey()) {
         try {
           const saved = await request('/api/planning-edits', { version: snapshot.version, file: sourceName(planning), edits: result.edits })
           snapshot = saved
+          version = saved.version
           changes = saved.changes.filter(change => repo.names.includes(change.repo))
           messages.push(`Applied ${result.edits.length === 1 ? 'a change' : result.edits.length + ' changes'} from ${name} to the board.`)
           // Keep the conflict notes from the merge that produced these edits.
@@ -188,12 +200,14 @@ export async function syncTodos(connection, repos, today = dayKey()) {
         messages.push(`Duskboard updated ${file}.`)
       }
       if (result.conflicts.length) messages.push(`${file}: kept the board's version and recorded the conflict in the block.`)
-      return changes
+      return { changes, version }
     } catch (error) {
       failures.push(`${repo.path}: ${error.message}`)
       return false
     }
   }
+  // What each copy's planning files now show, recorded on the board at the end, for its drift warning.
+  const clones = []
   for (const repo of repos) {
     const git = gitOf(repo.path)
     if (git?.linked) continue
@@ -224,18 +238,33 @@ export async function syncTodos(connection, repos, today = dayKey()) {
       failures.push(`${repo.path}: ${error.message}`)
       results.push(false)
     }
-    // A change is handled once every block of this board in the repo reflects it.
+    // A change is handled once every block of this board in the repo reflects it, and the copy then shows the oldest
+    // version any of them does. A copy without a block of this board shows none.
     const synced = results.filter(result => result !== 'skip')
-    if (!synced.length || synced.includes(false)) continue
-    const handled = synced.reduce((all, changes) => all.filter(change => changes.some(c => c.id === change.id)))
-    if (!handled.length) continue
+    if (synced.includes(false)) continue
+    if (!synced.length) { clones.push({ clone: { id: cloneId(repo.path), version: null } }); continue }
+    const handled = synced.map(result => result.changes)
+      .reduce((all, changes) => all.filter(change => changes.some(c => c.id === change.id)))
     try {
       checkOperation(tracked && git)
+      clones.push({ clone: { id: cloneId(repo.path), names: repo.names, version: Math.min(...synced.map(result => result.version)) },
+        git: tracked && git })
+      if (!handled.length) continue
       await log('mark_synced', { ids: handled.map(c => c.id) })
       if (snapshot) snapshot.changes = snapshot.changes.filter(c => !handled.some(h => h.id === c.id))
     } catch (error) {
       failures.push(`${repo.path}: ${error.message}`)
     }
+  }
+  // Not for a copy where Git has since started an operation: its file may no longer show what was synced. A server from
+  // before copies were recorded answers 404. Another failure matters only when nothing else did.
+  const busy = git => { try { checkOperation(git); return false } catch { return true } }
+  const record = clones.filter(({ git }) => !busy(git)).map(({ clone }) => clone)
+  if (!unreachable) for (let at = 0; at < record.length; at += 500) try {
+    await request('/api/synced', { clones: record.slice(at, at + 500) })
+  } catch (error) {
+    if (error.status !== 404 && !failures.length) failures.push(`Couldn't record this computer's sync: ${error.message}`)
+    break
   }
   return { messages, failures, claims }
 }
