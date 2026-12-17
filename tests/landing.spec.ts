@@ -7,6 +7,68 @@ import { storageKey } from '../src/model'
 const site = pathToFileURL('site/index.html').href
 const seeded = pathToFileURL('dist/index.html').href
 
+test('the hero plays in view, respects manual pause and switches to the phone cut', async ({ page }) => {
+  await page.goto(site)
+  const video = page.locator('.hero-video video')
+  await video.scrollIntoViewIfNeeded()
+  await expect(video).toHaveJSProperty('paused', false)
+  await expect(video).toHaveJSProperty('muted', true)
+  await expect(video).toHaveJSProperty('videoWidth', 1920)
+  await page.getByRole('button', { name: 'Pause the video' }).click()
+  await expect(video).toHaveJSProperty('paused', true)
+  await page.locator('#faq').scrollIntoViewIfNeeded()
+  await video.scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Play the video' })).toBeVisible()
+  await page.getByRole('button', { name: 'Play the video' }).press('Space')
+  await expect(video).toHaveJSProperty('paused', false)
+  await page.locator('#faq').scrollIntoViewIfNeeded()
+  await expect(video).toHaveJSProperty('paused', true)
+  await video.scrollIntoViewIfNeeded()
+  await expect(video).toHaveJSProperty('paused', false)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await video.scrollIntoViewIfNeeded()
+  await expect(video).toHaveJSProperty('videoWidth', 1080)
+  await expect(video).toHaveAttribute('poster', /hero-phone-v1\.webp$/)
+})
+
+test('data saver and blocked autoplay leave a usable Play button', async ({ page }) => {
+  await page.addInitScript(() => {
+    const connection = Object.assign(new EventTarget(), { saveData: !location.hash })
+    Object.defineProperty(navigator, 'connection', { value: connection })
+    const play = HTMLMediaElement.prototype.play
+    let blocked = true
+    HTMLMediaElement.prototype.play = function () {
+      if (blocked && location.hash) {
+        blocked = false
+        return Promise.reject(new DOMException('autoplay blocked', 'NotAllowedError'))
+      }
+      return play.call(this)
+    }
+  })
+  for (const hash of ['', '#top']) {
+    await page.goto(site + hash)
+    await page.reload()
+    const video = page.locator('.hero-video video')
+    await video.scrollIntoViewIfNeeded()
+    await expect(video).toHaveAttribute('preload', hash ? 'metadata' : 'none')
+    await expect(video).toHaveJSProperty('paused', true)
+    await page.getByRole('button', { name: 'Play the video' }).click()
+    await expect(video).toHaveJSProperty('paused', false)
+  }
+})
+
+test('a decoder error after AV1 selection falls back to H.264', async ({ page }) => {
+  await page.goto(site)
+  await page.locator('.hero-video').scrollIntoViewIfNeeded()
+  const video = page.locator('.hero-video video')
+  await expect(video).toHaveJSProperty('videoWidth', 1920)
+  const source = () => video.evaluate(v => (v as HTMLVideoElement).currentSrc)
+  if ((await source()).endsWith('.av1.mp4')) await video.dispatchEvent('error')
+  await expect.poll(source).toMatch(/\.h264\.mp4$/)
+  await expect(video).toHaveJSProperty('paused', false)
+  await expect(video).toHaveJSProperty('videoWidth', 1920)
+})
+
 test('public build excludes the sample seed and opens an empty, persistent board', async ({ page }) => {
   const html = await readFile('site/index.html', 'utf8')
   for (const project of initialPlan.projects) expect(html.includes(project.name)).toBe(false)
@@ -54,6 +116,8 @@ test('phone navigation, feature switcher, pricing, FAQ and motion preference', a
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto(site)
   await expect(page.locator('.intro .flock')).toHaveCSS('animation-name', 'none')
+  await expect(page.locator('.hero-video video')).toHaveAttribute('preload', 'none')
+  await expect(page.getByRole('button', { name: 'Play the video' })).toBeVisible()
   const menu = page.getByRole('button', { name: 'Navigation' })
   await menu.click()
   await page.getByRole('navigation', { name: 'Page sections' }).getByText('How it works').click()

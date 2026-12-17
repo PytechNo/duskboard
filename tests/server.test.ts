@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { get } from 'node:http'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +23,7 @@ async function start(t: { after: (fn: () => void) => void }, dir?: string) {
 }
 const json = async (response: Promise<Response>) => (await response).json()
 
-test('the public site address shows the landing page and sends everything else to the board', async t => {
+test('the public site serves the landing page and redirects board requests', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'duskboard-server-'))
   const { url, stop } = await serve(dir, { DUSKBOARD_SITE: 'https://site.example', DUSKBOARD_ORIGIN: 'https://board.example' })
   t.after(stop)
@@ -36,6 +37,44 @@ test('the public site address shows the landing page and sends everything else t
     assert.equal(moved.headers.get('location'), 'https://board.example' + path)
   }
   assert.ok((await (await fetch(url + '/')).text()).includes('<meta name="duskboard-server">'))
+})
+
+test('the site serves immutable media and supports seeking without accepting paths', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-media-'))
+  const { url, stop } = await serve(dir, { DUSKBOARD_SITE: 'https://site.example', DUSKBOARD_ORIGIN: 'https://board.example' })
+  t.after(stop)
+  const headers = { 'x-forwarded-host': 'site.example' }
+  const file = '/media/hero-phone-v1.h264.mp4'
+  const full = await fetch(url + file, { headers })
+  assert.equal(full.status, 200)
+  assert.equal(full.headers.get('content-type'), 'video/mp4')
+  assert.equal(full.headers.get('accept-ranges'), 'bytes')
+  assert.equal(full.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  const bytes = Buffer.from(await full.arrayBuffer())
+  assert.equal(Number(full.headers.get('content-length')), bytes.length)
+  for (const [range, start, end] of [['0-99', 0, 99], ['-30', bytes.length - 30, bytes.length - 1],
+    [bytes.length - 7 + '-', bytes.length - 7, bytes.length - 1]] as const) {
+    const part = await fetch(url + file, { headers: { ...headers, range: 'bytes=' + range } })
+    assert.equal(part.status, 206)
+    assert.equal(part.headers.get('content-range'), `bytes ${start}-${end}/${bytes.length}`)
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(start, end + 1))
+  }
+  const invalid = await fetch(url + file, { headers: { ...headers, range: 'bytes=' + bytes.length + '-' } })
+  assert.equal(invalid.status, 416)
+  assert.equal(invalid.headers.get('content-range'), 'bytes */' + bytes.length)
+  const head = await fetch(url + '/media/hero-phone-v1.webp', { headers, method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(head.headers.get('content-type'), 'image/webp')
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+  // fetch would normalize the traversal before it reaches the server.
+  for (const path of ['/media/../index.html', '/media/..%2Findex.html', '/media/missing.mp4', '/media/bad.exe']) {
+    const status = await new Promise((resolve, reject) => get(url, { headers, path }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    }).on('error', reject))
+    assert.equal(status, 404)
+  }
+  assert.notEqual((await fetch(url + file)).status, 200)
 })
 
 test('the server keeps one board for signed-in people and AI tokens, and sends every change live', async t => {

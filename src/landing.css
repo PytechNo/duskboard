@@ -147,14 +147,28 @@
 @keyframes arrive { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 .trial-note { display: block; margin-top: 16px; font-size: 14px; color: #5d5268; animation: arrive .85s .2s cubic-bezier(.2,.7,.2,1) both; }
 
-/* Use the workspace itself for the demo. Only its density changes. */
-.demo {
+.hero-video, .demo {
   position: relative; isolation: isolate; color: #23202e;
   margin: 0 auto; width: var(--content); scroll-margin-top: 6vh;
+}
+.hero-video {
+  aspect-ratio: 16/10;
   animation: board-in 1s .19s cubic-bezier(.15,.8,.18,1) backwards;
 }
+.hero-video video { display: block; width: 100%; height: 100%; }
+.video-toggle {
+  position: absolute; right: 10px; bottom: 10px; width: 44px; height: 44px; border-radius: 50%; color: white;
+  background: #211935e8; border: 1px solid #ffffff7a; box-shadow: 0 2px 9px #21193533;
+}
+.video-toggle:hover { background: var(--iris); }
+.video-toggle:focus-visible { outline: 3px solid var(--iris); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .hero-video { aspect-ratio: 4/5; }
+  .video-toggle { right: 6px; bottom: 6px; }
+}
+.demo .section-title { text-align: center; margin: clamp(65px, 8vw, 118px) 0 clamp(28px, 3vw, 50px); color: var(--dusk); }
 @keyframes board-in { from { opacity: 0; transform: translateY(44px); } }
-.live-board {
+.hero-video, .live-board {
   background: #fff; border-radius: 13px; outline: 7px solid #ffffff63;
   box-shadow: 0 0 0 1px #30205019, 0 2px 8px #2e1c4e21; overflow: hidden;
 }
@@ -410,7 +424,7 @@
   .panorama canvas { top: 35%; height: calc(65% + 240px); }
   .panorama::after { top: calc(100% + 40px); background: linear-gradient(transparent, var(--paper) 187px); }
   .paper-grain { bottom: -240px; }
-  .live-board { outline-width: 5px; }
+  .hero-video, .live-board { outline-width: 5px; }
   .live-board .app { height: clamp(460px, 68svh, 565px); --pad: 13px; --gap: 12px; }
   .live-board .board { grid-template-columns: repeat(var(--columns), minmax(min(69vw, 270px), 1fr)); }
   .live-board .card { padding: 14px; }

@@ -3,6 +3,8 @@
 **One task board across every repo.** Your AI agents read the plan in each repo's `TODO.md`. You read it on your phone.
 Duskboard keeps them the same.
 
+[Watch the 15-second demo](public/media/hero-desktop-v1.h264.mp4) · [Try the interactive board](https://duskboard.app/#demo)
+
 - **One board for all your projects**, as a board, a list or a calendar, with separate profiles such as Work and
   Personal.
 - **Plans stay in your repos.** Add two marker lines to a repo's `TODO.md` or `PLAN.md`, and Duskboard keeps the tasks

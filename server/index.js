@@ -6,7 +6,7 @@
 // from the desktop app's Settings.
 // The database is DUSKBOARD_DB (data/duskboard.db); daily backups go in a backups folder beside it.
 import http from 'node:http'
-import { existsSync, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyAgent, applyDiff, blankPlan, dayKey, parsePlan } from '../src/model.ts'
@@ -17,6 +17,36 @@ import { handleMcp } from './mcp.js'
 import { readOnlyTools } from './tools.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+
+// Only versioned, public assets. Match the raw path before URL parsing can collapse a ../ segment.
+function sendMedia(req, res, pathname) {
+  const match = /^\/media\/([\w.-]+\.(mp4|webp))$/.exec(pathname)
+  if (!match) return res.writeHead(404).end()
+  const file = path.join(here, '../site/media', match[1])
+  const stat = statSync(file, { throwIfNoEntry: false })
+  if (!stat?.isFile()) return res.writeHead(404).end()
+  const size = stat.size
+  let start = 0, end = size - 1
+  res.setHeader('accept-ranges', 'bytes')
+  // A single byte range, including open-ended and suffix requests. Serve the whole file for multipart requests.
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range ?? '')
+  if (range) {
+    start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+    if (range[1] && range[2]) end = Math.min(end, Number(range[2]))
+    if (start > end) return res.writeHead(416, { 'content-range': 'bytes */' + size }).end()
+    res.setHeader('content-range', `bytes ${start}-${end}/${size}`)
+  }
+  res.writeHead(range ? 206 : 200, {
+    'content-type': match[2] === 'mp4' ? 'video/mp4' : 'image/webp',
+    'content-length': end - start + 1,
+    'cache-control': 'public, max-age=31536000, immutable',
+  })
+  if (req.method === 'HEAD' || !size) return res.end()
+  const stream = createReadStream(file, { start, end })
+  res.on('close', () => stream.destroy())
+  stream.on('error', () => res.destroy()).pipe(res)
+}
+
 const file = process.env.DUSKBOARD_DB || path.join(here, '../data/duskboard.db')
 // A mounted config survives updates on hosts that recreate the container on every deploy.
 const configFile = path.join(path.dirname(file), 'hosted.json')
@@ -241,6 +271,8 @@ function serve() {
     let url
     try { url = new URL(req.url, 'http://host') } catch { return res.writeHead(400).end() }
     if (siteHost && (req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host)?.toLowerCase() === siteHost) {
+      if ((req.method === 'GET' || req.method === 'HEAD') && req.url.startsWith('/media/'))
+        return sendMedia(req, res, req.url.split('?')[0])
       if (req.method !== 'GET' || url.pathname !== '/' && url.pathname !== '/index.html')
         return res.writeHead(308, { location: new URL(env.DUSKBOARD_ORIGIN).origin + req.url }).end()
       if (!existsSync(site)) return res.writeHead(404).end('Build the app first: npx vite build')

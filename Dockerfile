@@ -8,6 +8,7 @@ COPY server/package.json server/
 RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
 COPY index.html vite.config.ts tsconfig.json ./
 COPY src src
+COPY public public
 # The shareable build (site/), which opens empty: the seeded one (dist/) is only for the browser tests.
 RUN npx vite build
 RUN npm ci --workspace=server --omit=dev --ignore-scripts

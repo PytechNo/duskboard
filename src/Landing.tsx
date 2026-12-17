@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight, ArrowUpRight, Bot, Check, ChevronDown, Columns3, FileText, Layers, Menu, Minus, MousePointer2, Play, Plus,
-  RotateCcw, Smartphone, X,
+  Pause, RotateCcw, Smartphone, X,
 } from 'lucide-react'
 import { Workspace } from './Workspace'
 import { Logotype } from './Logotype'
@@ -35,12 +35,104 @@ function GetStarted() {
   return <a className="start-button" href={trial}>Start free trial <ArrowRight size={19} /></a>
 }
 
+const phoneWidth = '(max-width: 767px)'
+const reducedMotion = '(prefers-reduced-motion: reduce)'
+const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection
+const posterOnly = () => matchMedia(reducedMotion).matches || !!connection?.saveData
+
+function HeroVideo() {
+  const video = useRef<HTMLVideoElement>(null)
+  const [phone, setPhone] = useState(() => matchMedia(phoneWidth).matches)
+  const [playing, setPlaying] = useState(false)
+  const [fallback, setFallback] = useState(false)
+  const [restricted, setRestricted] = useState(posterOnly)
+  const manual = useRef<'play' | 'pause' | undefined>(undefined)
+  const base = (location.protocol === 'file:' ? './media/' : '/media/') + (phone ? 'hero-phone-v1' : 'hero-desktop-v1')
+
+  function play(player: HTMLVideoElement) {
+    player.play().catch(error => {
+      // An intentional pause can interrupt a pending play. Only block retries for a genuine playback failure.
+      if (player === video.current && error.name === 'NotAllowedError') {
+        manual.current = 'pause'
+        setPlaying(false)
+      }
+    })
+  }
+
+  useEffect(() => {
+    const width = matchMedia(phoneWidth)
+    const motion = matchMedia(reducedMotion)
+    const resize = () => setPhone(width.matches)
+    const preference = () => {
+      if (posterOnly() && manual.current === 'play') manual.current = undefined
+      setRestricted(posterOnly())
+    }
+    width.addEventListener('change', resize)
+    motion.addEventListener('change', preference)
+    connection?.addEventListener('change', preference)
+    return () => {
+      width.removeEventListener('change', resize)
+      motion.removeEventListener('change', preference)
+      connection?.removeEventListener('change', preference)
+    }
+  }, [])
+
+  useEffect(() => {
+    const player = video.current!
+    setPlaying(false)
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && (manual.current === 'play' || (!manual.current && !restricted))) play(player)
+      else player.pause()
+    })
+    observer.observe(player)
+    return () => { observer.disconnect(); player.pause() }
+  }, [phone, restricted, fallback])
+
+  return <div className="hero-video">
+    <video key={base + fallback} ref={video} muted loop playsInline preload={restricted ? 'none' : 'metadata'}
+      poster={base + '.webp'} aria-describedby="hero-video-text"
+      onError={event => {
+        // Some browsers advertise AV1 but fail to decode the first frames, after source selection has finished.
+        if (event.currentTarget.currentSrc.endsWith('.av1.mp4')) setFallback(true)
+        setPlaying(false)
+      }}
+      onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)}>
+      {!fallback && <source src={base + '.av1.mp4'} type='video/mp4; codecs="av01.0.08M.08"' />}
+      <source src={base + '.h264.mp4'} type={phone ? 'video/mp4; codecs="avc1.640028"' : 'video/mp4; codecs="avc1.640032"'} />
+    </video>
+    <button className="video-toggle" type="button" aria-label={playing ? 'Pause the video' : 'Play the video'}
+      onClick={() => {
+        const player = video.current!
+        manual.current = player.paused ? 'play' : 'pause'
+        if (player.paused) play(player)
+        else player.pause()
+      }}>
+      {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+    </button>
+    <p id="hero-video-text" className="sr-only">
+      An AI agent marks “Fix checkout flow” done. The card moves to Done on the board and on a phone, and the repo’s
+      TODO.md updates.{!phone && ' Then a box ticked in TODO.md updates the board.'}
+    </p>
+  </div>
+}
+
 function Demo() {
   const [plan, setPlan] = useState(samplePlan)
   const [revision, setRevision] = useState(0)
+  const [ready, setReady] = useState(location.hash === '#demo')
+  const container = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (ready) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setReady(true)
+    }, { rootMargin: '300px' })
+    observer.observe(container.current!)
+    return () => observer.disconnect()
+  }, [ready])
   return <section className="demo" id="demo" aria-label="Interactive demo" aria-describedby="sample-note">
-    <div className="live-board">
-      <Workspace key={revision} startingPlan={plan} preview />
+    <h2 className="section-title">Try the board yourself</h2>
+    <div className="live-board" ref={container}>
+      {ready ? <Workspace key={revision} startingPlan={plan} preview /> : <div className="app" />}
     </div>
     <div className="demo-caption">
       <span id="sample-note"><MousePointer2 size={16} />Interactive demo<span className="demo-note">Changes here are temporary</span></span>
@@ -171,6 +263,7 @@ export function Landing() {
           <small className="trial-note">7 days free · No credit card</small>
         </div>
       </div>
+      <HeroVideo />
       <Demo />
       <Features />
       <Pricing />
