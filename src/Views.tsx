@@ -7,7 +7,7 @@ import {
 import { CalendarCheck, Check, CheckCheck, ChevronDown, ChevronRight, Copy, Ellipsis, FolderGit2, ListChecks, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import {
   assignGroup, calendarDate, localDate, monthGrid, monthStart, moveTask, overdue, priorities, setStatus,
-  shortDate, statuses, taskFileName, type Group, type Order, type Project, type Section, type Task,
+  shortDate, statuses, type Group, type Order, type Project, type Section, type Task,
 } from './model'
 import { Choice, DatePicker, DragOut, GroupLabel, Modal, MonthButtons, PriorityLabel, ProjectTag, StatusIcon, weekdays } from './ui'
 
@@ -89,7 +89,7 @@ function Card({ task, section, after }: { task: Task; section: string; after: bo
   const { setNodeRef: dropRef, isOver } = useDroppable({ id: 'task:' + task.id, data: { section, task: task.id } })
   const { order } = useContext(TaskContext)
   return <div ref={dropRef} className={'card-slot' + (isOver && !isDragging && order === 'Manual' ? (after ? ' insert after' : ' insert') : '')}>
-    <article ref={setNodeRef} {...listeners} aria-describedby={attributes['aria-describedby']} data-task={task.id}
+    <article ref={setNodeRef} {...listeners} aria-describedby={attributes['aria-describedby']}
       className={'card' + (isDragging ? ' dragging' : '') + (task.status === 'Done' ? ' done' : '')}>
       <TaskInfo task={task} />
     </article>
@@ -113,12 +113,6 @@ function Column({ section, active }: { section: Section; active?: Task }) {
   </section>
 }
 
-const inWindow = (e: MouseEvent) => e.clientX >= 0 && e.clientY >= 0 && e.clientX < innerWidth && e.clientY < innerHeight
-// dnd-kit has no cancel call, but its sensors cancel on an Escape keydown. It reads e.code; the sidebar's handler reads e.key.
-const cancelDrag = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }))
-const mouse = (type: string, x: number, y: number, target: EventTarget = document) =>
-  target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 1 }))
-
 const collision: CollisionDetection = args => {
   const hits = pointerWithin(args)
   const card = hits.find(hit => String(hit.id).startsWith('task:'))
@@ -128,70 +122,21 @@ const collision: CollisionDetection = args => {
 export function Board({ sections, query }: { sections: Section[]; query: string }) {
   const { group, tasks, today, reorder, order, projects } = useContext(TaskContext)
   const [active, setActive] = useState<Task>()
-  // A board drag replayed from the system's file drag (below) shows no card of its own: the system keeps drawing the
-  // file's image over the window, and the page can't hide that.
-  const [replayed, setReplayed] = useState(false)
   const board = useRef<HTMLDivElement>(null)
   // Desktop app: a card dragged past the window's edge leaves the board and carries on as DragOut's Markdown file drag.
-  const out = useRef<Task | undefined>(undefined)
   useEffect(() => {
     const desktop = window.duskboard
     if (!active || !desktop) return
     const leave = (e: MouseEvent) => {
-      if (inWindow(e)) return
+      if (e.clientX >= 0 && e.clientY >= 0 && e.clientX < innerWidth && e.clientY < innerHeight) return
       window.removeEventListener('mousemove', leave)
-      cancelDrag()
-      out.current = active
+      // dnd-kit has no cancel call, but its sensors cancel on an Escape keydown. It reads e.code; the sidebar's handler reads e.key.
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }))
       desktop.dragTask(active, projects.find(p => p.id === active.project)!.name)
     }
     window.addEventListener('mousemove', leave)
     return () => window.removeEventListener('mousemove', leave)
   }, [active, projects])
-  // Brought back over the window, that file drag turns into the board drag again. The system drag holds the mouse until
-  // it's dropped, so its moves and drop are replayed as the mouse events dnd-kit listens for.
-  useEffect(() => {
-    if (!window.duskboard) return
-    let inside = 0
-    let held = false
-    const enter = () => { inside++ }
-    const over = (e: DragEvent) => {
-      if (!out.current) return
-      e.preventDefault()
-      if (!held) {
-        const card = document.querySelector(`[data-task="${CSS.escape(out.current.id)}"]`)
-        if (!card) return
-        const r = card.getBoundingClientRect()
-        mouse('mousedown', r.left + r.width / 2, r.top + 20, card)
-        held = true
-      }
-      mouse('mousemove', e.clientX, e.clientY)
-    }
-    const left = () => { if (--inside === 0 && held) { held = false; cancelDrag() } }
-    const drop = (e: DragEvent) => {
-      if (!out.current) return
-      e.preventDefault()
-      // Only the task's own file moves it: any other file dragged in after a drop elsewhere just ends the board drag.
-      if (e.dataTransfer?.files[0]?.name === taskFileName(out.current.title)) mouse('mouseup', e.clientX, e.clientY)
-      else cancelDrag()
-      out.current = undefined
-      inside = 0
-      held = false
-    }
-    // The page gets mouse moves again only once the system drag has ended, wherever it was dropped.
-    const moved = (e: MouseEvent) => { if (e.isTrusted && inWindow(e)) out.current = undefined }
-    document.addEventListener('dragenter', enter)
-    document.addEventListener('dragover', over)
-    document.addEventListener('dragleave', left)
-    document.addEventListener('drop', drop)
-    window.addEventListener('mousemove', moved)
-    return () => {
-      document.removeEventListener('dragenter', enter)
-      document.removeEventListener('dragover', over)
-      document.removeEventListener('dragleave', left)
-      document.removeEventListener('drop', drop)
-      window.removeEventListener('mousemove', moved)
-    }
-  }, [])
   useLayoutEffect(() => {
     const container = board.current!
     const columns = container.querySelectorAll<HTMLElement>('.stack')
@@ -202,7 +147,7 @@ export function Board({ sections, query }: { sections: Section[]; query: string 
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 260, tolerance: 7 } }))
   return <DndContext sensors={sensors} collisionDetection={collision}
-    onDragStart={e => { setActive(tasks.find(t => t.id === e.active.id)); setReplayed(!e.activatorEvent.isTrusted) }}
+    onDragStart={e => setActive(tasks.find(t => t.id === e.active.id))}
     onDragCancel={() => setActive(undefined)}
     onDragEnd={({ over }) => {
       setActive(undefined)
@@ -220,7 +165,7 @@ export function Board({ sections, query }: { sections: Section[]; query: string 
       {sections.map(section => <Column section={section} key={section.key} active={active} />)}
     </div>
     <DragOverlay dropAnimation={null}>
-      {active && !replayed && <article className="card ghost"><TaskInfo task={active} /></article>}
+      {active && <article className="card ghost"><TaskInfo task={active} /></article>}
     </DragOverlay>
   </DndContext>
 }
