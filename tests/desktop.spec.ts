@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { parse } from 'smol-toml'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { dayKey, newTask } from '../src/model'
+import { syncTodo } from '../src/todo'
 import { serve } from './serve'
 
 // The desktop app is a window on the server. With a password it signs in first; after that it opens signed in.
@@ -232,6 +234,30 @@ test('the signed-in desktop syncs PLAN.md without connecting an assistant and re
     await writeFile(plan, text.replace('Status: To do', 'Status: Done'))
     await expect.poll(() => row(dir, 'Synced by the app'), { timeout: 20_000 })
       .toEqual(expect.objectContaining({ status: 'Done' }))
+  } finally { await app.close() }
+})
+
+test("a planning block with another board's tasks waits until the person chooses this board for it", async () => {
+  test.setTimeout(65_000)
+  const { dir, server, password } = await setup()
+  const repo = join(dir, 'repos', 'app')
+  await mkdir(join(repo, '.git'), { recursive: true })
+  const todo = join(repo, 'TODO.md')
+  // As a version before boards had ids wrote it, with a task this new board doesn't have.
+  const elsewhere = { ...newTask('inbox'), title: 'From another board', repos: ['app'] }
+  const foreign = syncTodo('# Plan\n\n<!-- duskboard:start -->\n<!-- duskboard:end -->\n', [elsewhere], dayKey())!.text
+  await writeFile(todo, foreign)
+  const { app, page } = await launch(dir, server.url, password)
+  try {
+    const waiting = page.getByText(/TODO.md in app has tasks that aren't on this board/)
+    await expect(waiting).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/Planning file sync needs attention/)).toHaveCount(0)
+    expect(await readFile(todo, 'utf8')).toBe(foreign)
+    await page.getByRole('button', { name: 'Sync it with this board' }).click()
+    await expect(page.getByText('TODO.md now syncs with this board.')).toBeVisible()
+    await expect(waiting).toHaveCount(0)
+    await expect.poll(() => readFile(todo, 'utf8'), { timeout: 20_000 })
+      .toMatch(/^# Plan\n\n<!-- duskboard:start v2 board=[0-9a-f]{12}: [^\n]+\n<!-- duskboard:end -->\n$/)
   } finally { await app.close() }
 })
 

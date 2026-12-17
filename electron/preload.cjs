@@ -10,6 +10,13 @@ contextBridge.exposeInMainWorld('duskboard', {
     ipcRenderer.on('repo-sync-errors', listener)
     return () => ipcRenderer.removeListener('repo-sync-errors', listener)
   },
+  // Planning blocks with tasks that aren't on this board, and choosing this board for one of them.
+  onPlanningClaims: callback => {
+    const listener = (_event, claims) => callback(claims)
+    ipcRenderer.on('planning-claims', listener)
+    return () => ipcRenderer.removeListener('planning-claims', listener)
+  },
+  claimPlanningBlock: dir => ipcRenderer.invoke('claim-planning-block', dir),
   connectAI: token => ipcRenderer.invoke('connect-ai', token),
   aiStatus: () => ipcRenderer.invoke('ai-status'),
   aiUpdate: (id, enable, token) => ipcRenderer.invoke('ai-update', id, enable, token),

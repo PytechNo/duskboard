@@ -1,5 +1,6 @@
 // The board's SQLite database. Only the server opens it.
 import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { blankPlan, parsePlan, renameRepo as renamed, taskChanges } from '../src/model.ts'
@@ -27,6 +28,10 @@ export function openBoard(file) {
   if (!db.prepare(`SELECT 1 FROM pragma_table_info('projects') WHERE name = 'profile'`).get()) db.exec('ALTER TABLE projects ADD COLUMN profile TEXT')
 
   const setting = key => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value
+  // The board's own id, made once and kept in its file, so backups, exports and moves keep it. Planning blocks name it
+  // and sync only with this board. Random, so it says nothing about the board or its owner.
+  db.prepare('INSERT OR IGNORE INTO settings VALUES (?, ?)').run('board', randomUUID().replaceAll('-', '').slice(0, 12))
+  const id = setting('board')
   // Checked and brought up to date like an imported backup: boards from older versions get profiles and repos.
   function load() {
     const user = setting('user')
@@ -97,5 +102,5 @@ export function openBoard(file) {
     return plan
   }, { logged: false })
 
-  return { db, load, version, update, repoChanges, markSynced, drift, renameRepo, close: () => db.close() }
+  return { db, id, load, version, update, repoChanges, markSynced, drift, renameRepo, close: () => db.close() }
 }

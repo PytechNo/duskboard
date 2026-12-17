@@ -30,7 +30,7 @@ export function openWorkspace(file, hosted = false) {
     board.db.exec('PRAGMA max_page_count = ' + Math.floor(50 * 1024 ** 2 / size))
   }
   const streams = new Map()
-  const snapshot = () => ({ plan: board.load() ?? blankPlan, version: board.version(), drift: board.drift() })
+  const snapshot = () => ({ plan: board.load() ?? blankPlan, version: board.version(), drift: board.drift(), board: board.id })
   // Recheck on every delivery as well as on heartbeat. A switch, password reset or membership
   // change invalidates an open stream before another board can reach it.
   function send(data) {

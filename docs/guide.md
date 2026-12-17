@@ -147,6 +147,21 @@ block's edits, rewrites it, nor acknowledges changes, and resumes by itself once
 Only a repository's main checkout syncs. Duskboard never writes a planning file in a linked worktree, so a branch made
 there doesn't carry the board's changes to its block, and AI sessions in a worktree are told to leave blocks alone.
 
+### One board per block
+
+Each board has an id. A block's first sync writes it into the opening line, as
+`<!-- duskboard:start v2 board=…: … -->`, and from then on only that board syncs it. Another board, such as your
+personal workspace while a team repo's block belongs to the team, leaves it alone, so switching workspaces, or an AI
+session whose token is for another board, can't drop tasks from the block. Duskboard 0.2.4 and earlier don't recognize
+that opening line and leave the file alone; update every computer that syncs the repo. If one of them adds empty
+markers beside a bound block, sync pauses until you remove one block.
+
+A block from before boards had ids goes to the first board that has every task in it, and an empty block goes to the
+first board that syncs it. A block with tasks that aren't on the signed-in board may be another board's, so sync pauses
+for it and the board says so. Open the board it belongs to, or choose **Sync it with this board**: its other tasks then
+leave the file, and stay on their own board. You can also empty the block to start again. To move a bound block to
+another board, replace its opening line with `<!-- duskboard:start -->` and choose again.
+
 The signed-in desktop app checks for changes every ten seconds while running. **Sync planning files when the window
 is closed** in **Manage AI assistants** keeps the app in the tray when you close its window. This is off by default.
 Use **Show Duskboard** to reopen it and **Quit Duskboard** to stop background sync. It shows sync failures on the board

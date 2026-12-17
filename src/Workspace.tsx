@@ -8,7 +8,7 @@ import {
 import { ProfileEditor, ProjectEditor, Settings, TaskEditor, exportPlan } from './Editors'
 import { Board, CalendarView, ListView, TaskContext } from './Views'
 import { Sidebar, SearchBox, Toolbar } from './Navigation'
-import { ProjectIcon, build, server } from './ui'
+import { ProjectIcon, build, server, type PlanningClaim } from './ui'
 
 // From the server, the board was loaded before the page started (main.tsx).
 function readStorage(initialPlan: Plan) {
@@ -84,6 +84,16 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   // Per repo, the board changes its TODO.md or PLAN.md don't show yet, from the server.
   const [repoSyncErrors, setRepoSyncErrors] = useState<string[]>([])
   useEffect(() => window.duskboard?.onRepoSyncErrors?.(setRepoSyncErrors), [])
+  // Planning blocks that may be another board's. The desktop also lists them as errors, for earlier board pages.
+  const [planningClaims, setPlanningClaims] = useState<PlanningClaim[]>([])
+  useEffect(() => window.duskboard?.onPlanningClaims?.(setPlanningClaims), [])
+  const syncErrors = repoSyncErrors.filter(error => !planningClaims.some(claim => claim.message === error))
+  function claimPlanningBlock(claim: PlanningClaim) {
+    window.duskboard?.claimPlanningBlock?.(claim.path).then(message => {
+      setPlanningClaims(claims => claims.filter(c => c.path !== claim.path))
+      setNotice({ message })
+    }, (error: Error) => setNotice({ message: error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }))
+  }
   // The desktop app has downloaded a new version of itself: restarting installs it, and so does quitting.
   const [update, setUpdate] = useState<{ version: string }>()
   useEffect(() => window.duskboard?.onUpdateReady?.(setUpdate), [])
@@ -349,8 +359,12 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
         </div>
         <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
           group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
-        {repoSyncErrors.length > 0 && <p className="drift" role="status" title={repoSyncErrors.join('\n')}>
-          <FolderGit2 size={15} />Planning file sync needs attention. {repoSyncErrors[0]}</p>}
+        {syncErrors.length > 0 && <p className="drift" role="status" title={syncErrors.join('\n')}>
+          <FolderGit2 size={15} />Planning file sync needs attention. {syncErrors[0]}</p>}
+        {planningClaims.map(claim => <p className="drift" role="status" key={claim.path} title={claim.path}>
+          <FolderGit2 size={15} />{claim.file} in {claim.path.split(/[\\/]/).pop()} has tasks that aren't on this board, so it
+          isn't syncing. Choosing this board takes them out of the file; they stay on their own board.
+          <button className="text-btn" disabled={hosted?.readOnly} onClick={() => claimPlanningBlock(claim)}>Sync it with this board</button></p>)}
         {behind.length > 0 && <p className="drift" title={"Board changes these repositories' files don't show yet. The desktop " +
           "app syncs the opted-in Duskboard block in TODO.md or PLAN.md.\n" + behind.map(r => `${r}: ${drift[r]}`).join('\n')}>
           <FolderGit2 size={15} />Not in the repo files yet: {behind.map(r => `${r.split('/').pop()} (${drift[r]})`).join(', ')}</p>}

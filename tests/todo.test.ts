@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newTask, type Task } from '../src/model'
-import { parseTodo, syncTodo } from '../src/todo'
+import { blockOwner, claimTodo, parseTodo, syncTodo } from '../src/todo'
 import { serve } from './serve'
 
 const today = '2026-12-15'
@@ -146,7 +146,7 @@ test('a merge or rebase stopped on another file pauses both directions until it 
     stopped(...start)
     const before = await todo()
     const paused = await sync()
-    assert.deepEqual(paused, { messages: [], failures: [`${repo}: Sync is paused until the ${operation} in progress finishes.`] })
+    assert.deepEqual(paused, { messages: [], failures: [`${repo}: Sync is paused until the ${operation} in progress finishes.`], claims: [] })
     assert.equal(requests, 0, 'neither reads the board, sends file edits nor acknowledges drift')
     assert.equal(await todo(), before)
     assert.deepEqual((await board()).drift, pending)
@@ -158,12 +158,12 @@ test('a merge or rebase stopped on another file pauses both directions until it 
   const tree = join(dir, 'app-tree')
   git('worktree', 'add', '--quiet', tree, 'side')
   const treeTodo = await readFile(join(tree, 'TODO.md'), 'utf8')
-  assert.deepEqual(await sync(tree), { messages: [], failures: [] })
+  assert.deepEqual(await sync(tree), { messages: [], failures: [], claims: [] })
   assert.equal(requests, 0)
   assert.equal(await readFile(join(tree, 'TODO.md'), 'utf8'), treeTodo)
 
   // Once Git is done, the next sync resumes in the main checkout.
-  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${join(repo, 'TODO.md')}.`], failures: [] })
+  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${join(repo, 'TODO.md')}.`], failures: [], claims: [] })
   assert.match(await todo(), /## Ship the app/)
   assert.deepEqual((await board()).drift, {})
 })
@@ -196,7 +196,7 @@ for (const edited of [true, false]) {
     const { syncTodos } = await import(worker)
     const result = await syncTodos({ address: 'http://localhost', fetch: send }, [{ path: dir, names: ['app'] }], today)
     assert.deepEqual(requests, ['repo_changes', '/api/plan'])
-    assert.deepEqual(result, { messages: [], failures: [`${dir}: Sync is paused until the rebase in progress finishes.`] })
+    assert.deepEqual(result, { messages: [], failures: [`${dir}: Sync is paused until the rebase in progress finishes.`], claims: [] })
     assert.equal(await readFile(file, 'utf8'), before)
   })
 }
@@ -263,7 +263,7 @@ test('sync opts in to one file per repo, retries stale writes and merges edits a
   const { syncTodos } = await import(file)
   const sync = (send = fetch) => syncTodos({ address: url, token, fetch: send }, repos, today)
 
-  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${app}.`, `Duskboard updated ${docs}.`], failures: [] })
+  assert.deepEqual(await sync(), { messages: [`Duskboard updated ${app}.`, `Duskboard updated ${docs}.`], failures: [], claims: [] })
   assert.match(await readFile(app, 'utf8'), /## Listed by folder[^]+## Ship the app/)
   assert.match(await readFile(docs, 'utf8'), /^# Plan\n\n<!-- duskboard:start[^]+## Ship the app/)
   assert.equal(await readFile(site, 'utf8'), '# Site\n- [ ] By hand\n')
@@ -308,4 +308,143 @@ test('sync opts in to one file per repo, retries stale writes and merges edits a
   assert.deepEqual((await sync()).failures, [])
   assert.match(await readFile(docs, 'utf8'), /Renamed on the board/)
   assert.deepEqual((await board()).drift, { site: 1 })
+})
+
+test('a block names its board in an opening line that versions up to 0.2.4 leave alone', () => {
+  const tasks = [task('Ship it', ['Test'])]
+  const unbound = write(emptyTodo, tasks)
+  const bound = syncTodo(emptyTodo, tasks, today, 'b0a1')!.text
+  assert.match(bound, /^<!-- duskboard:start v2 board=b0a1: Duskboard keeps this part/m)
+  assert.equal(parseTodo(bound)!.board, 'b0a1')
+  assert.equal(parseTodo(unbound)!.board, undefined)
+  // 0.2.4's pattern for the opening line. It writes its own line back over any line it matches.
+  const before = /^[ \t]*<!-- duskboard:start(?::[^\r\n]*)? -->[ \t]*$/m
+  assert.equal(before.test(bound), false)
+  assert.equal(before.test(unbound), true)
+  // Without a board, a bound block keeps its own. A later version's line is left alone, and two blocks are refused.
+  assert.equal(syncTodo(bound, tasks, today)!.text, bound)
+  assert.equal(parseTodo(bound.replace(' v2 ', ' v3 ')), undefined)
+  assert.throws(() => parseTodo(bound + '\n' + emptyTodo), /Keep one Duskboard block/)
+
+  const ids = new Set(tasks.map(t => t.id))
+  assert.equal(blockOwner(parseTodo(emptyTodo)!, 'b0a1', new Set()), 'this')
+  assert.equal(blockOwner(parseTodo(unbound)!, 'b0a1', ids), 'this')
+  assert.equal(blockOwner(parseTodo(unbound)!, 'b0a1', new Set()), 'unclear')
+  assert.equal(blockOwner(parseTodo(bound)!, 'b0a1', new Set()), 'this')
+  assert.equal(blockOwner(parseTodo(bound)!, 'c0ffee', ids), 'other')
+
+  // Choosing a board changes the opening line and nothing else.
+  const notes = '# Plan\n\nMy notes\n\n' + unbound + '\nAfter\n'
+  const claimed = claimTodo(notes, 'c0ffee')
+  assert.equal(claimed.replace(/^<!-- duskboard:start v2 board=c0ffee:.*$/m, 'X'), notes.replace(/^<!-- duskboard:start:.*$/m, 'X'))
+  assert.equal(claimTodo(claimed, 'c0ffee'), claimed)
+  assert.throws(() => claimTodo(claimed, 'b0a1'), /another board/)
+})
+
+test('a board keeps its id across restarts', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'duskboard-id-')), 'board.db')
+  const db = '../server/db.js' // in a variable: db.js has no types
+  const { openBoard } = await import(db)
+  const first = openBoard(file)
+  const id = first.id
+  first.close()
+  const again = openBoard(file)
+  assert.equal(again.id, id)
+  again.close()
+  assert.match(id, /^[0-9a-f]{12}$/)
+})
+
+test("a block syncs only with its own board, and one that may be another board's waits for the person to choose", async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'duskboard-boards-'))
+  const open = async (name: string) => {
+    const { url, cli, stop } = await serve(join(dir, name))
+    t.after(stop)
+    cli('add-user', 'tester')
+    const token = cli('add-token', 'tester')
+    const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + token }
+    const call = async (tool: string, args: object) =>
+      (await (await fetch(url + '/agent', { method: 'POST', headers, body: JSON.stringify({ tool, args }) })).json()).value
+    const plan = async () => (await (await fetch(url + '/api/plan', { headers })).json())
+    await call('create_task', { title: 'First save, not logged' })
+    return { url, token, call, plan }
+  }
+  const team = await open('team')
+  const personal = await open('personal')
+  const teamBoard = (await team.plan()).board
+  const personalBoard = (await personal.plan()).board
+  assert.match(teamBoard, /^[0-9a-f]{12}$/)
+  assert.notEqual(teamBoard, personalBoard)
+  assert.equal((await team.plan()).board, teamBoard)
+  const items = [{ text: 'Build', checked: false }, { text: 'Test', checked: false }]
+  const { task: ship } = await team.call('create_task', { title: 'Ship the app', repos: ['app'], items })
+  await personal.call('create_task', { title: 'Personal errand', repos: ['app'] })
+
+  const repo = join(dir, 'app')
+  await mkdir(join(repo, '.git'), { recursive: true })
+  const file = join(repo, 'TODO.md')
+  await writeFile(file, '# Notes\n\n' + emptyTodo)
+  const worker = '../electron/todo.js'
+  const { claimBlock, syncTodos } = await import(worker)
+  type Board = typeof team
+  const sync = (board: Board, send: typeof fetch = fetch) =>
+    syncTodos({ address: board.url, token: board.token, fetch: send }, [{ path: repo, names: ['app'] }], today)
+  const todo = () => readFile(file, 'utf8')
+  const clear = { messages: [], failures: [], claims: [] }
+
+  // An empty block goes to the first board that syncs it.
+  assert.deepEqual(await sync(team), { ...clear, messages: [`Duskboard updated ${file}.`] })
+  assert.match(await todo(), new RegExp(`^# Notes\\n\\n# TODO\\n\\n<!-- duskboard:start v2 board=${teamBoard}:[^]+## Ship the app`))
+  assert.deepEqual((await team.plan()).drift, {})
+
+  // Another board leaves the block alone, unsynced tick included, and its own changes stay pending.
+  const ticked = tick(await todo(), 'Test')
+  await writeFile(file, ticked)
+  assert.deepEqual(await sync(personal), clear)
+  assert.equal(await todo(), ticked)
+  assert.deepEqual((await personal.plan()).drift, { app: 1 })
+  const back = await sync(team)
+  assert.deepEqual([back.failures, back.claims], [[], []])
+  assert.deepEqual((await team.plan()).plan.tasks.find((t: Task) => t.id === ship.id).items, [items[0], { ...items[1], checked: true }])
+
+  // A filled block from before boards had ids may be another board's: that board only reads, and the person chooses.
+  const legacy = (await todo()).replace(/^<!-- duskboard:start v2 board=\w+:/m, '<!-- duskboard:start:')
+  await writeFile(file, legacy)
+  const routes: string[] = []
+  const counted: typeof fetch = (input, init) => {
+    routes.push(new URL(String(input)).pathname + (init?.body ? ' ' + JSON.parse(String(init.body)).tool : ''))
+    return fetch(input, init)
+  }
+  const message = `${repo}: TODO.md has tasks that aren't on this board, so Duskboard won't sync it here until someone ` +
+    'chooses this board for it in the desktop app, or empties its block.'
+  assert.deepEqual(await sync(personal, counted), { ...clear, claims: [{ path: repo, file: 'TODO.md', message }] })
+  assert.deepEqual(routes, ['/agent repo_changes', '/api/plan'])
+  assert.equal(await todo(), legacy)
+  // The board that has every task in it takes it without asking.
+  assert.deepEqual((await sync(team)).claims, [])
+  assert.match(await todo(), new RegExp(`board=${teamBoard}:`))
+
+  // Choosing the other board changes only the opening line. Then the first board leaves it alone, and the chosen one
+  // replaces the first board's tasks with its own.
+  await writeFile(file, legacy)
+  assert.equal(await claimBlock({ address: personal.url, token: personal.token }, repo), 'TODO.md now syncs with this board.')
+  assert.equal(await todo(), legacy.replace(/^<!-- duskboard:start:.*$/m, line => line.replace('start:', `start v2 board=${personalBoard}:`)))
+  assert.deepEqual(await sync(team), clear)
+  const chosen = await sync(personal)
+  assert.deepEqual([chosen.failures, chosen.claims], [[], []])
+  assert.match(await todo(), /^# Notes\n\n# TODO\n\n<!-- duskboard:start v2[^]+## Personal errand/)
+  assert.doesNotMatch(await todo(), /Ship the app/)
+  assert.deepEqual((await personal.plan()).drift, {})
+
+  // A server from before boards had ids can't tell whose a bound block is.
+  const outdated: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init)
+    if (new URL(String(input)).pathname !== '/api/plan') return response
+    const body = await response.json()
+    delete body.board
+    return Response.json(body)
+  }
+  assert.match((await sync(personal, outdated)).failures[0], /Update Duskboard's server/)
+  await writeFile(file, legacy)
+  await assert.rejects(claimBlock({ address: personal.url, token: personal.token, fetch: outdated }, repo), /Update Duskboard's server/)
+  assert.equal(await todo(), legacy)
 })

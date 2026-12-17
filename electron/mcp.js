@@ -31,8 +31,8 @@ let syncing = Promise.resolve()
 const syncTodo = () => syncing = syncing.then(async () => {
   const { address, token } = connection()
   if (!own || !address || !token) return ''
-  const { messages, failures } = await syncTodos({ address, token }, [own])
-  return [...messages, ...failures].join(' ')
+  const { messages, failures, claims } = await syncTodos({ address, token }, [own])
+  return [...messages, ...failures, ...claims.map(claim => claim.message)].join(' ')
 })
 void syncTodo()
 
@@ -46,6 +46,8 @@ Duskboard looks in on this computer (${roots().join(', ')}, or the session's own
 name an id means tasks still list the folder name: call rename_repo to replace it. Each repository can opt in to \
 sync by adding <!-- duskboard:start --> and <!-- duskboard:end --> on separate lines in either TODO.md or PLAN.md. \
 Duskboard syncs task titles, statuses and checklist items inside that block. Write planning prose outside the block. \
+Its first sync names the board in the opening line. A block of another board is left alone, and one with tasks from \
+another board waits for the user to choose in the desktop app: don't edit that line. \
 Use the board tools to create tasks. The desktop app syncs while open` + (worktree ? '.' : ', and this server also \
 syncs its session\'s own repository when it starts and after each tool call.') + ` Sync pauses while Git is in the \
 middle of a merge, rebase, cherry-pick, revert or bisect. repo_changes lists changes waiting to be reflected in a \

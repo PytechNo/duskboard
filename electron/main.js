@@ -5,7 +5,7 @@ import { assistantFiles, assistants } from './assistants.js'
 import path from 'node:path'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
 import { localRepos } from './repos.js'
-import { planningFiles, syncTodos } from './todo.js'
+import { claimBlock, planningFiles, syncTodos } from './todo.js'
 import { keepUpdated } from './updates.js'
 
 // One window is enough: opening Duskboard again brings it forward.
@@ -48,9 +48,12 @@ function checkClaude() {
   try { assistants({ files, mcp, connection, address: server }).reconcile() }
   catch (error) { console.error('Could not check Claude Code settings:', error.message) }
 }
-function localAI(e) {
+function fromBoard(e) {
   if (!server || e.sender !== win?.webContents || e.senderFrame !== e.sender.mainFrame ||
       new URL(e.senderFrame.url).origin !== new URL(server).origin) throw new Error('Only the board connects.')
+}
+function localAI(e) {
+  fromBoard(e)
   return assistants({ files, mcp, connection, address: server })
 }
 const aiStatus = e => ({ ...localAI(e).status(), background: !!tray })
@@ -112,6 +115,19 @@ ipcMain.on('drag-task', (e, { task, project }) => {
 // Use the desktop window's sign-in to sync opted-in files every ten seconds.
 let stamp = ''
 let syncing = false
+// Blocks the last sync found with tasks that aren't on this board. The board page may claim only these, by their folder.
+let claims = []
+ipcMain.handle('claim-planning-block', async (e, dir) => {
+  fromBoard(e)
+  if (!claims.some(claim => claim.path === dir)) throw new Error('That planning file has no choice waiting.')
+  const [session] = await win.webContents.session.cookies.get({ url: server, name: 'duskboard' })
+  if (!session) throw new Error('Sign in to choose a board for a planning file.')
+  const message = await claimBlock({ address: server, cookie: `duskboard=${session.value}` }, dir)
+  claims = claims.filter(claim => claim.path !== dir)
+  stamp = ''
+  showSyncErrors([])
+  return message
+})
 setInterval(async () => {
   if (!server || !win || win.isDestroyed() || syncing) return
   syncing = true
@@ -130,19 +146,24 @@ setInterval(async () => {
     const now = JSON.stringify([address, session.value, version, today, repos.map(({ path: dir, names }) =>
       [dir, names, ...planningFiles(dir).map(name => [name, statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs])])])
     if (now === stamp) return
-    const { messages, failures } = await syncTodos({ address, cookie: `duskboard=${session.value}` }, repos, today)
-    for (const line of messages) console.log(line)
-    showSyncErrors(failures)
-    stamp = failures.length ? '' : now
+    const result = await syncTodos({ address, cookie: `duskboard=${session.value}` }, repos, today)
+    for (const line of result.messages) console.log(line)
+    // A claim waits for the person, not for a retry: a change to the file or the board runs the next sync.
+    claims = result.claims
+    showSyncErrors(result.failures)
+    stamp = result.failures.length ? '' : now
   } catch (error) {
     stamp = ''
     showSyncErrors([error.message])
   } finally { syncing = false }
 }, 10e3).unref()
 
+// Board pages from before claims show only the errors, so each claim is listed there too, saying how else to settle it.
 function showSyncErrors(errors) {
-  if (win && !win.isDestroyed() && win.webContents.getURL().startsWith(new URL(server).origin + '/'))
-    win.webContents.send('repo-sync-errors', errors)
+  if (win && !win.isDestroyed() && win.webContents.getURL().startsWith(new URL(server).origin + '/')) {
+    win.webContents.send('repo-sync-errors', [...errors, ...claims.map(claim => claim.message)])
+    win.webContents.send('planning-claims', claims)
+  }
 }
 
 let win, tray
@@ -175,6 +196,8 @@ function open() {
   // The preload script's drag-out reaches only the server's own pages: no new windows, no other sites.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e, url) => { if (!server || new URL(url).origin !== new URL(server).origin) e.preventDefault() })
+  // A freshly loaded page knows nothing of sync yet, and an unchanged stamp would skip telling it.
+  win.webContents.on('did-finish-load', () => { stamp = '' })
   win.on('close', e => {
     if (tray && !quitting) { e.preventDefault(); win.hide() }
   })

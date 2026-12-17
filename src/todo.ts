@@ -9,7 +9,8 @@ type Item = Task['items'][number]
 // The baseline stores item text as the label hash from the heading, in file order.
 type Base = { title: string; status: Status; items: Item[] }
 type Section = { id: string; title: string; status?: Status; items: Item[]; extra: string[]; base: Base }
-export type Block = { before: string; after: string; eol: string; preamble: string[]; tasks: Section[] }
+// board: the id of the board the block belongs to, once it has synced with one.
+export type Block = { before: string; after: string; eol: string; preamble: string[]; tasks: Section[]; board?: string }
 export type TodoEdit = { id: string; title?: string; status?: Status; items?: Item[] }
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -20,10 +21,15 @@ function hash(s: string) {
   return (h >>> 0).toString(16).padStart(8, '0').slice(0, 6)
 }
 
-const startLine = /^[ \t]*<!-- duskboard:start(?::[^\r\n]*)? -->[ \t]*$/m
+// The opening line names the block's board. Versions up to 0.2.4 take any text after "start:" as a comment and write
+// their own line back, which would drop the board, so a bound block puts "v2" straight after "start". They don't
+// recognise that line, and leave the file alone. A later version's marker is left alone here in the same way.
+const startLine = /^[ \t]*<!-- duskboard:start(?: v2 board=([A-Za-z0-9_-]{1,64}))?(?::[^\r\n]*)? -->[ \t]*$/m
+const anyStart = /^[ \t]*<!-- duskboard:start\b/gm
 const endLine = /^[ \t]*<!-- duskboard:end -->[ \t]*$/m
-const intro = '<!-- duskboard:start: Duskboard keeps this part in step with the board. Tick boxes, or edit a title, ' +
-  'status or item, and the board follows. Write anything else outside it. -->'
+const note = ': Duskboard keeps this part in step with the board. Tick boxes, or edit a title, status or item, and the ' +
+  'board follows. Write anything else outside it. -->'
+const intro = (board?: string) => '<!-- duskboard:start' + (board ? ` v2 board=${board}` : '') + note
 const outro = '<!-- duskboard:end -->'
 const heading = /^#{1,6}\s+(.*?)\s*<!--\s*duskboard:task\s+([a-z0-9-]+)\s+([0-9a-f]{6})\s+([0-3])((?:\s+[xo][0-9a-f]{6})*)\s*-->\s*$/
 const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/
@@ -31,18 +37,22 @@ const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/
 // The block between the markers, or nothing when the file has none. Lines Duskboard doesn't read are kept as extra
 // lines of the task above them; a heading it didn't write keeps everything under it as it is.
 export function parseTodo(text: string): Block | undefined {
-  const open = startLine.exec(text)
-  if (!open) return
+  const starts = text.match(anyStart)?.length ?? 0
+  if (!starts) return
   // Git's two alternatives can both contain valid task headings and checkboxes.
   // A line of equals signs alone can also be a Markdown heading underline.
   if (/^(?:<{7,}|>{7,}|\|{7,})(?:[ \t]|$)/m.test(text)) {
     throw new Error('Resolve the Git conflict in the planning file before syncing.')
   }
+  // Such as an older version's empty markers added beside a bound block, which that version can't see.
+  if (starts > 1) throw new Error('Keep one Duskboard block in the planning file.')
+  const open = startLine.exec(text)
+  if (!open) return
   const rest = text.slice(open.index + open[0].length)
   const close = endLine.exec(rest)
   if (!close) return
   const block: Block = { before: text.slice(0, open.index), after: rest.slice(close.index + close[0].length),
-    eol: text.includes('\r\n') ? '\r\n' : '\n', preamble: [], tasks: [] }
+    eol: text.includes('\r\n') ? '\r\n' : '\n', preamble: [], tasks: [], ...(open[1] && { board: open[1] }) }
   let current: Section | undefined
   let verbatim = false
   for (const line of rest.slice(0, close.index).split(/\r?\n/)) {
@@ -93,8 +103,29 @@ function mergeTask(board: Task, file: Section, today: string) {
   return { task: setStatus({ ...board, title, items }, status !== base.status && board.status === base.status ? status : board.status, today), conflicts }
 }
 
-// Merge the opted-in planning block with the repo's board tasks.
-export function syncTodo(text: string, tasks: Task[], today: string) {
+// Which board may sync a block. A block from before blocks named their board goes to a board that has every task in it,
+// so an empty one goes to the first board that syncs it. Any other could be another board's, and syncing it here would
+// drop that board's tasks and lose unsynced ticks on them, so the person chooses.
+export function blockOwner(block: Block, board: string, ids: ReadonlySet<string>): 'this' | 'other' | 'unclear' {
+  if (block.board) return block.board === board ? 'this' : 'other'
+  return block.tasks.every(task => ids.has(task.id)) ? 'this' : 'unclear'
+}
+
+// Gives an unclear block to a board, changing only its opening line. The next sync drops the tasks that aren't on it.
+export function claimTodo(text: string, board: string) {
+  const block = parseTodo(text)
+  if (!block) throw new Error('The planning file has no Duskboard block.')
+  if (block.board === board) return text
+  if (block.board) throw new Error('The planning file already syncs with another board.')
+  return text.replace(startLine, () => intro(board))
+}
+
+// A board id that fits the opening line and reads back from it.
+export const validBoard = (board: unknown): board is string => typeof board === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(board)
+
+// Merge the opted-in planning block with the repo's board tasks. board: the id written into the block's opening line;
+// without one, a bound block keeps its own and an unbound one stays unbound.
+export function syncTodo(text: string, tasks: Task[], today: string, board?: string) {
   const block = parseTodo(text)
   if (!block) return
   const preamble = [...block.preamble]
@@ -126,6 +157,6 @@ export function syncTodo(text: string, tasks: Task[], today: string) {
     return false
   })
   const sections = [...(preamble.length ? [preamble] : []), ...shown.map(({ task, extra }) => taskLines(task, extra))]
-  const lines = [intro, ...(sections.length ? ['', sections.map(s => s.join(block.eol)).join(block.eol + block.eol), ''] : []), outro]
+  const lines = [intro(board ?? block.board), ...(sections.length ? ['', sections.map(s => s.join(block.eol)).join(block.eol + block.eol), ''] : []), outro]
   return { edits, conflicts, text: block.before + lines.join(block.eol) + block.after }
 }

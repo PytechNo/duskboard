@@ -39,8 +39,10 @@ test('the server keeps one board for signed-in people and AI tokens, and sends e
   assert.match(login.headers.get('set-cookie')!, /HttpOnly; Secure; SameSite=Strict/)
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] }
 
-  // A new server starts from a blank board. Open windows get it, then every change.
-  assert.deepEqual(await json(get('/api/plan', cookie)), { plan: blankPlan, version: 0, drift: {} })
+  // A new server starts from a blank board, with an id for planning blocks. Open windows get it, then every change.
+  const blank = await json(get('/api/plan', cookie))
+  assert.match(blank.board, /^[0-9a-f]{12}$/)
+  assert.deepEqual(blank, { plan: blankPlan, version: 0, drift: {}, board: blank.board })
   const reader = (await get('/api/events', cookie)).body!.pipeThrough(new TextDecoderStream()).getReader()
   t.after(() => reader.cancel())
   let buffer = ''
