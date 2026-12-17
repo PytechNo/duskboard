@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import Stripe from 'stripe'
 import { serve } from './serve'
 
@@ -106,6 +107,10 @@ test('two workspaces isolate streams, sessions, tokens and repo changes, includi
   assert.equal((await post('/api/switch', { workspace: bob.id }, a)).status, 403)
   assert.equal((await post('/api/invite', { email: 'bob@example.org' }, a)).status, 403)
   const bearer = { authorization: 'Bearer ' + (await (await post('/api/token', {}, a)).json()).token }
+  const id = createHash('sha256').update(bearer.authorization.slice(7)).digest('hex')
+  assert.deepEqual(await (await post('/api/token/status', { id }, a)).json(), { current: true })
+  assert.deepEqual(await (await post('/api/token/status', { id }, b)).json(), { current: false })
+  assert.equal((await post('/api/token/status', { id }, bearer)).status, 403)
   await agent(a, 'create_project', { name: 'First' })
   await agent(b, 'create_project', { name: 'Second' })
   const reader = (await get('/api/events', b)).body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -122,6 +127,7 @@ test('two workspaces isolate streams, sessions, tokens and repo changes, includi
   assert.equal((await post('/api/switch', { workspace: alice.id }, bearer)).status, 403)
   const team = await cookie(post('/api/team', { name: 'Studio' }, a))
   const teamId = (await plan(team)).hosted.id
+  assert.deepEqual(await (await post('/api/token/status', { id }, team)).json(), { current: false })
   assert.equal((await get('/api/plan', a)).status, 401)
   assert.equal((await plan(bearer)).plan.tasks[0].title, 'Secret')
   assert.equal((await post('/api/changes', {}, { ...team, 'x-duskboard-workspace': alice.id })).status, 409)
@@ -152,6 +158,45 @@ test('two workspaces isolate streams, sessions, tokens and repo changes, includi
   await cookie(post('/api/activate', { token: await token(), password: 'new long password' }))
   assert.equal((await get('/api/plan', bearer)).status, 401)
   assert.equal((await get('/api/plan', expired)).status, 401)
+})
+
+test('an OAuth grant opens one workspace at /mcp, refuses changes while read-only and ends with a new password', async t => {
+  const { get, post, signup, plan, token, db } = await start(t)
+  const a = await signup('alice@example.org')
+  const b = await signup('bob@example.org')
+  const alice = (await plan(a)).hosted
+  const bob = (await plan(b)).hosted
+  // Hosted servers name their configured address, whatever the request's host.
+  assert.equal((await (await get('/.well-known/oauth-protected-resource/mcp')).json()).resource, 'https://test.example.org/mcp')
+  const redirect = 'https://claude.ai/api/mcp/auth_callback'
+  const app = await (await post('/oauth/register', { client_name: 'Claude', redirect_uris: [redirect], token_endpoint_auth_method: 'none' })).json()
+  const verifier = 'v'.repeat(64)
+  const query = '?' + new URLSearchParams({ response_type: 'code', client_id: app.client_id, redirect_uri: redirect,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    resource: 'https://test.example.org/mcp', state: 's' })
+  assert.deepEqual(await (await post('/api/oauth/request', { query }, a)).json(), { client: 'Claude', redirect: 'claude.ai',
+    account: 'alice@example.org', workspace: alice.id, workspaces: [{ id: alice.id, name: 'Personal' }] })
+  assert.equal((await post('/api/oauth/approve', { query, workspace: bob.id }, a)).status, 403)
+  const code = new URL((await (await post('/api/oauth/approve', { query }, a)).json()).redirect).searchParams.get('code')
+  // Token requests may also come as JSON.
+  const tokens = await (await post('/oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: app.client_id })).json()
+  const call = async (name: string, args = {}) => {
+    const response = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'duskboard_web_' + name, arguments: args } },
+      { authorization: 'Bearer ' + tokens.access_token, accept: 'application/json, text/event-stream' })
+    return response.status === 200 ? (await response.json()).result : response.status
+  }
+  assert.equal((await call('create_project', { name: 'From Claude' })).isError, undefined)
+  const names = async (user: object) => (await plan(user)).plan.projects.map((p: { name: string }) => p.name)
+  assert.ok((await names(a)).includes('From Claude'))
+  assert.ok(!(await names(b)).includes('From Claude'))
+  db.prepare('UPDATE workspaces SET trial_end=0 WHERE id=?').run(alice.id)
+  const refused = await call('create_task', { title: 'Too late' })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /read-only/)
+  assert.equal((await call('list_tasks')).isError, undefined)
+  await post('/api/forgot', { email: 'alice@example.org' })
+  await cookie(post('/api/activate', { token: await token(), password: 'new long password' }))
+  assert.equal(await call('list_tasks'), 401)
 })
 
 test('Stripe verifies signatures, checks the price and current status, and enforces a fixed grace period', async t => {

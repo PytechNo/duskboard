@@ -12,6 +12,9 @@ import { fileURLToPath } from 'node:url'
 import { applyAgent, applyDiff, blankPlan, dayKey, parsePlan } from '../src/model.ts'
 import { authentication, fail, hashPassword, secret, sha } from './auth.js'
 import { openWorkspace } from './workspace.js'
+import { oauth } from './oauth.js'
+import { handleMcp } from './mcp.js'
+import { readOnlyTools } from './tools.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const file = process.env.DUSKBOARD_DB || path.join(here, '../data/duskboard.db')
@@ -27,6 +30,9 @@ if (command && folder) throw new Error('Use email sign-in and Settings for hoste
 const local = !folder && openWorkspace(file)
 const hosted = folder && (await import('./hosted.js')).openHosted(path.resolve(folder), file, { env })
 const db = hosted ? hosted.db : local.board.db
+// A self-hosted server may also set DUSKBOARD_ORIGIN, its public address. Without it, OAuth uses the address each request came to.
+const grants = hosted ? hosted.grants : oauth(db, { configuredOrigin: env.DUSKBOARD_ORIGIN && new URL(env.DUSKBOARD_ORIGIN).origin })
+const { version } = JSON.parse(readFileSync(path.join(here, '../package.json'), 'utf8'))
 
 if (command === 'add-user' && name) {
   const password = secret()
@@ -36,6 +42,7 @@ if (command === 'add-user' && name) {
   const { id } = db.prepare('SELECT id FROM users WHERE name = ?').get(name)
   db.prepare('DELETE FROM sessions WHERE user = ?').run(id)
   db.prepare('DELETE FROM tokens WHERE user = ?').run(id)
+  grants.revokeUser(id)
   console.log(`Password for ${name}: ${password}`)
 } else if (command === 'add-token' && name) {
   const user = db.prepare('SELECT id FROM users WHERE name = ?').get(name)
@@ -53,6 +60,11 @@ if (command === 'add-user' && name) {
 }
 if (command) local.close()
 else serve()
+
+const query = body => {
+  if (typeof body.query !== 'string' || body.query.length > 8000) throw fail(400, 'Send the request from the app.')
+  return body.query
+}
 
 async function read(req, raw) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw fail(415, 'Send JSON.')
@@ -72,7 +84,34 @@ async function read(req, raw) {
   throw fail(400, 'Send JSON.')
 }
 
-function boardRoutes({ board, snapshot, broadcast }) {
+// The MCP tools, for POST /agent and /mcp. Errors go back as { error } for the AI to read.
+function agent({ board, broadcast }, user, tool, args = {}) {
+  if (tool === 'repo_changes') return { value: { changes: board.repoChanges(args.repo) } }
+  if (tool === 'mark_synced') {
+    const synced = board.markSynced(Array.isArray(args.ids) ? args.ids : [])
+    if (synced) broadcast({})
+    return { value: { synced } }
+  }
+  if (tool === 'rename_repo') try {
+    const saved = board.renameRepo(String(args.from ?? ''), String(args.to ?? ''))
+    broadcast({ ...saved, message: 'Repo renamed by AI' })
+    return { value: { from: args.from, to: args.to, renamed: saved.plan.tasks.filter(t => t.repos.includes(args.to)).length } }
+  } catch (error) { return { error: error.message } }
+  let result, message
+  try {
+    const saved = board.update(before => {
+      const out = applyAgent(before ?? blankPlan, { tool, args }, dayKey(), user.profile)
+      result = out.result
+      message = out.message
+      return out.plan
+    })
+    if (saved) broadcast({ ...saved, message })
+    return { value: result }
+  } catch (error) { return { error: error.message } }
+}
+
+function boardRoutes(workspace) {
+  const { board, snapshot, broadcast } = workspace
   return {
     'GET /api/plan': (_body, user) => ({ value: { ...snapshot(), ...(hosted && user.session && { hosted: hosted.summary(user) }) } }),
     // A diff from planDiff, merged into the stored board. Anything that would break the board is refused.
@@ -100,32 +139,8 @@ function boardRoutes({ board, snapshot, broadcast }) {
       broadcast({ ...saved, message: 'Task updated from ' + file })
       return { value: { ...saved, changes: board.repoChanges() } }
     },
-    // The MCP tools (electron/mcp.js). Errors go back as { error } for the AI to read.
-    'POST /agent': (body, user) => {
-      const { tool, args = {} } = body
-      if (tool === 'repo_changes') return { value: { value: { changes: board.repoChanges(args.repo) } } }
-      if (tool === 'mark_synced') {
-        const synced = board.markSynced(Array.isArray(args.ids) ? args.ids : [])
-        if (synced) broadcast({})
-        return { value: { value: { synced } } }
-      }
-      if (tool === 'rename_repo') try {
-        const saved = board.renameRepo(String(args.from ?? ''), String(args.to ?? ''))
-        broadcast({ ...saved, message: 'Repo renamed by AI' })
-        return { value: { value: { from: args.from, to: args.to, renamed: saved.plan.tasks.filter(t => t.repos.includes(args.to)).length } } }
-      } catch (error) { return { value: { error: error.message } } }
-      let result, message
-      try {
-        const saved = board.update(before => {
-          const out = applyAgent(before ?? blankPlan, { tool, args }, dayKey(), user.profile)
-          result = out.result
-          message = out.message
-          return out.plan
-        })
-        if (saved) broadcast({ ...saved, message })
-        return { value: { value: result } }
-      } catch (error) { return { value: { error: error.message } } }
-    },
+    // The MCP tools of the desktop app's stdio server (electron/mcp.js).
+    'POST /agent': (body, user) => ({ value: agent(workspace, user, body.tool, body.args) }),
   }
 }
 
@@ -135,9 +150,54 @@ function serve() {
   // bring, and loads a new page after a deploy. Both come from the file as it is now, so they always agree.
   const page = () => { const html = readFileSync(site, 'utf8'); return { html, build: sha(html).slice(0, 16) } }
   const auth = hosted ? hosted.auth : authentication(db)
-  const publicRoutes = hosted ? hosted.publicRoutes : {
-    'POST /api/login': body => auth.login(body),
-    'POST /api/setup': body => auth.setup(body),
+  const publicRoutes = {
+    ...hosted ? hosted.publicRoutes : {
+      'POST /api/login': body => auth.login(body),
+      'POST /api/setup': body => auth.setup(body),
+    },
+    // The page's Cancel: back to the app, if it is registered and named a redirect it registered.
+    'POST /api/oauth/deny': (body, req) => ({ value: grants.deny(query(body), req) }),
+  }
+  // Only a signed-in person can check this computer's token or approve an OAuth app.
+  const account = db.prepare(hosted ? 'SELECT email AS name FROM accounts WHERE id = ?' : 'SELECT name FROM users WHERE id = ?')
+  const consentRoutes = {
+    'POST /api/token/status': (body, user) => {
+      const token = typeof body.id === 'string' && db.prepare('SELECT * FROM tokens WHERE id=?').get(body.id)
+      return { value: { current: !!token && token.user === user.user && (!hosted || token.workspace === user.workspace.id) } }
+    },
+    'POST /api/oauth/request': (body, user, req) => ({ value: { ...grants.details(query(body), req),
+      account: account.get(user.user)?.name,
+      ...(hosted && { workspace: user.workspace.id, workspaces: hosted.summary(user).workspaces.map(({ id, name }) => ({ id, name })) }) } }),
+    'POST /api/oauth/approve': (body, user, req) => ({ value: grants.approve(query(body), req, user,
+      hosted ? typeof body.workspace === 'string' ? body.workspace : user.workspace.id : null) }),
+  }
+  // An app's sign-in at /mcp. Signs in by the Authorization header only, never the board's cookie.
+  function mcpUser(req) {
+    const bearer = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1]
+    return bearer && (grants.who(bearer) ?? auth.who(req))
+  }
+  async function mcp(req, res) {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'www-authenticate, mcp-session-id' }
+    for (const [name, value] of Object.entries(cors)) res.setHeader(name, value)
+    if (req.method === 'OPTIONS') return res.writeHead(204, { 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS',
+      'access-control-allow-headers': 'authorization, content-type, mcp-protocol-version, mcp-session-id, last-event-id',
+      'access-control-max-age': '86400' }).end()
+    // Stateless: no stream to open and no session to end.
+    if (req.method !== 'POST') return res.writeHead(405, { allow: 'POST, OPTIONS', 'content-type': 'application/json' })
+      .end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }))
+    const body = await read(req)
+    const user = mcpUser(req)
+    if (!user) {
+      const resourceMetadata = grants.origin(req) + '/.well-known/oauth-protected-resource/mcp'
+      const invalid = req.headers.authorization ? ', error="invalid_token", error_description="Sign in again."' : ''
+      return res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': `Bearer resource_metadata="${resourceMetadata}"${invalid}` })
+        .end(JSON.stringify({ error: 'Sign in first.' }))
+    }
+    await handleMcp(req, res, body, (tool, args) => {
+      if (hosted && !readOnlyTools.includes(tool) && hosted.summary(user).readOnly)
+        return { error: 'This workspace is read-only until it has an active subscription. Reading still works.' }
+      return agent(hosted ? hosted.pool.get(user.workspace.id) : local, user, tool, args)
+    }, version)
   }
 
   const server = http.createServer(async (req, res) => {
@@ -146,7 +206,25 @@ function serve() {
     res.setHeader('referrer-policy', 'no-referrer')
     let url
     try { url = new URL(req.url, 'http://host') } catch { return res.writeHead(400).end() }
-    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    try {
+      if (await grants.handle(req, res, url)) return
+      if (url.pathname === '/mcp') return await mcp(req, res)
+    } catch (error) {
+      if (!error.status) console.error('Request failed', error.message)
+      if (!res.headersSent) res.writeHead(error.status ?? 500, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ error: error.status ? error.message : 'Server error.' }))
+      return
+    }
+    // An app asking for access. Without a known app and redirect there is nowhere safe to send an error, so it's shown
+    // here; other problems go back to the app. A valid request gets the board's page, which asks the person.
+    if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
+      let request
+      try { request = grants.check(url.search, req) } catch (error) { return res.writeHead(error.status ?? 400).end() }
+      if (request.redirectTo) return res.writeHead(302, { location: request.redirectTo, 'cache-control': 'no-store' }).end()
+      if (request.problem) return res.writeHead(400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        .end(`<!DOCTYPE html><meta charset="utf-8"><title>Duskboard</title><p>${request.problem}</p>`)
+    }
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/oauth/authorize')) {
       // The public build: the board itself only comes from the API, after login.
       if (!existsSync(site)) return res.writeHead(404).end('Build the app first: npx vite build')
       // The marks tell the page to sign in and use the API instead of browser storage, and which build it is.
@@ -175,6 +253,10 @@ function serve() {
         if (hosted && expected && expected !== user.workspace.id) throw fail(409, 'Workspace changed. Reload the board.')
         if (key === 'POST /api/logout') out = auth.logout(user)
         else if (key === 'POST /api/token') out = auth.issueToken(user)
+        else if (consentRoutes[key]) {
+          if (!user.session) throw fail(403, 'Sign in on the board first.')
+          out = consentRoutes[key](body, user, req)
+        }
         else if (hosted && hosted.privateRoutes[key]) {
           if (!user.session) throw fail(403, 'Sign in on the board first.')
           out = await hosted.privateRoutes[key](body, user)
@@ -207,6 +289,7 @@ function serve() {
 
   async function backup() {
     try {
+      grants.prune()
       if (hosted) await hosted.maintenance()
       else local.backup(path.join(path.dirname(file), 'backups'), 'duskboard')
     } catch (error) { console.error('Backup failed:', error.message) }

@@ -17,7 +17,7 @@ Set runtime environment variables in the deployment service. A private `hosted.j
 | `STRIPE_PERSONAL_PRICE` and `STRIPE_TEAM_PRICE` | Separate monthly recurring Stripe price IDs. Configure the actual amounts and currency in Stripe. |
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 endpoint, private bucket and bucket-scoped credentials for off-site backups. Use a different bucket from public downloads. |
 
-Restart after changing settings. The health check stays at `/up`. An anonymous `GET /api/plan` should answer 401 with `hosted` set to true. No setup code is used in hosted mode.
+Restart after changing settings. The health check stays at `/up`. AI apps connect at `DUSKBOARD_ORIGIN` followed by `/mcp`. An anonymous `GET /api/plan` should answer 401 with `hosted` set to true. No setup code is used in hosted mode.
 
 ## Moving one existing board
 
@@ -35,6 +35,16 @@ Sign-up verifies the email address with a one-use link, then starts a seven-day 
 Use [Stripe Managed Payments Checkout](https://docs.stripe.com/payments/managed-payments/set-up) with eligible products and tax codes. Configure the customer portal for payment updates and cancellation. Keep plan switching disabled in the portal. Configure a [signed webhook endpoint](https://docs.stripe.com/webhooks) at `/api/stripe` for `customer.subscription.created`, `updated`, `deleted`, `paused` and `resumed` under that prefix. Verify checkout and webhook delivery in a sandbox before accepting live payments. The intended monthly prices are about $6 Personal and $29 Team, flat for ten people including the owner.
 
 Expired trials, unpaid subscriptions and canceled workspaces allow reading and export. Past-due subscriptions have three days of grace. A canceled workspace is removed after 30 days. Complimentary access never expires and has no Checkout flow.
+
+## AI apps
+
+AI apps such as Claude connect to `https://<origin>/mcp` and sign in with OAuth. Discovery metadata is at
+`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, and apps register themselves at
+`/oauth/register`. When an app connects, the board asks the signed-in person to allow it and, if they belong to
+several workspaces, which one it opens. Each grant opens that one workspace, like a session. Grants are stored hashed
+in `accounts.db`. Resetting a password or leaving the workspace ends them. Read-only workspaces answer read tools and
+refuse the others. AI tokens from Settings also work at `/mcp` as bearer tokens. Grants don't follow a self-hosted
+export: apps connect again to the new server.
 
 ## Backups and export
 

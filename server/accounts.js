@@ -51,7 +51,8 @@ export function transaction(db, pool, fn) {
     const copy = openWorkspace(file, true)
     try {
       if (from) {
-        copy.board.db.exec('PRAGMA secure_delete = ON; DELETE FROM sessions; DELETE FROM tokens; DELETE FROM users; VACUUM')
+        copy.board.db.exec(`PRAGMA secure_delete = ON; DELETE FROM sessions; DELETE FROM tokens; DELETE FROM users;
+          DROP TABLE IF EXISTS oauth_tokens; DROP TABLE IF EXISTS oauth_codes; DROP TABLE IF EXISTS oauth_clients; VACUUM`)
       }
     } finally { copy.close() }
     return id

@@ -6,6 +6,7 @@ import './styles.css'
 import { Landing } from './Landing'
 import { server } from './ui'
 import { HostedContext, HostedSignIn, openLink } from './Hosted'
+import { openConsent } from './Connect'
 
 // The desktop app and the server are the board only: no landing page or demo.
 const inAppRoute = () => !!window.duskboard || server || location.hash === '#app'
@@ -61,6 +62,12 @@ async function start() {
   const root = createRoot(document.getElementById('root')!)
   if (server) {
     document.title = 'Duskboard'
+    // An AI app asking to connect: sign in if needed, then allow or cancel.
+    if (location.pathname === '/oauth/authorize') {
+      root.render(await openConsent(({ setup, hosted, emailEnabled }) =>
+        hosted ? <HostedSignIn emailEnabled={!!emailEnabled} /> : <SignIn setup={setup} />))
+      return
+    }
     // The board only comes from the server, after signing in.
     const response = await fetch('/api/plan').catch(() => undefined)
     const token = location.hash.match(/^#link=([\w-]+)$/)?.[1]

@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron'
 import { fileURLToPath } from 'node:url'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { existsSync, mkdirSync, readFileSync, statSync, watchFile, writeFileSync } from 'node:fs'
+import { assistantFiles, assistants } from './assistants.js'
 import path from 'node:path'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
 import { localRepos } from './repos.js'
@@ -15,7 +15,7 @@ if (!app.requestSingleInstanceLock()) process.exit(0)
 // Its address, asked once, and the AI token from Settings are kept in this file, which the MCP server (mcp.js) reads too.
 const connection = path.join(app.getPath('userData'), 'connection.json')
 const saved = () => { try { return JSON.parse(readFileSync(connection, 'utf8')) } catch { return {} } }
-const save = change => writeFileSync(connection, JSON.stringify({ ...saved(), ...change }, null, 2))
+const save = change => writeFileSync(connection, JSON.stringify({ ...saved(), ...change }, null, 2), { mode: 0o600 })
 let server = process.env.DUSKBOARD_SERVER || saved().server
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -41,42 +41,43 @@ const mcp = (() => {
   catch (error) { console.error('Could not copy the MCP server:', error) }
   return { command: process.env.APPIMAGE, args: [copy], env }
 })()
-// The Claude apps that can start it, each through the MCP servers in its own settings file. Claude Code counts as
-// installed once it has written its file, Claude Desktop once it has its folder.
-const claudeApps = () => {
-  const desktop = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
-    : process.env.APPDATA || path.join(os.homedir(), '.config'), 'Claude', 'claude_desktop_config.json')
-  const code = path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json')
-  const { command, args, env } = mcp
-  return [
-    { name: 'Claude Code', file: code, installed: existsSync(code), entry: { type: 'stdio', command, args, env } },
-    { name: 'Claude Desktop', file: desktop, installed: existsSync(path.dirname(desktop)),
-      entry: { command, args, ...Object.keys(env).length && { env } } },
-  ]
+// Only the board's top frame may manage these fixed per-user configuration files.
+const files = assistantFiles()
+function checkClaude() {
+  if (!server) return
+  try { assistants({ files, mcp, connection, address: server }).reconcile() }
+  catch (error) { console.error('Could not check Claude Code settings:', error.message) }
 }
-// Adds or replaces only the duskboard server, keeping the rest of the file. A file that isn't valid JSON is left alone.
-function register({ name, file, entry }) {
-  const temp = file + '.duskboard'
-  try {
-    const settings = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
-    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('not a JSON object')
-    settings.mcpServers = { ...settings.mcpServers, duskboard: entry }
-    // Written beside it, then swapped in, so the app never reads a half-written file.
-    writeFileSync(temp, JSON.stringify(settings, null, 2))
-    renameSync(temp, file)
-    return true
-  } catch (error) {
-    rmSync(temp, { force: true })
-    console.error(`Could not add Duskboard to ${name} (${file}):`, error)
-    return false
-  }
+function localAI(e) {
+  if (!server || e.sender !== win?.webContents || e.senderFrame !== e.sender.mainFrame ||
+      new URL(e.senderFrame.url).origin !== new URL(server).origin) throw new Error('Only the board connects.')
+  return assistants({ files, mcp, connection, address: server })
 }
-// Settings → Connect AI assistants: a token the server just made for this computer, saved where mcp.js reads it, and
-// mcp.js added to each Claude app here. Returns the apps connected, and the command for any other AI app.
+const aiStatus = e => ({ ...localAI(e).status(), background: !!tray })
+ipcMain.handle('ai-status', aiStatus)
+ipcMain.handle('ai-update', (e, id, enable, token) => {
+  const ai = localAI(e)
+  if (id === 'background' && typeof enable === 'boolean') {
+    const previous = !!tray
+    setTray(enable)
+    try { save({ background: enable }) } catch (error) { setTray(previous); throw error }
+  } else ai.update(id, enable, token)
+  return aiStatus(e)
+})
+
+// Older board pages have one Connect button. Keep the old reply and leave Codex opt-in.
 ipcMain.handle('connect-ai', (e, token) => {
-  if (!server || new URL(e.senderFrame.url).origin !== new URL(server).origin || typeof token !== 'string') throw new Error('Only the board connects.')
-  save({ server, token })
-  const connected = claudeApps().filter(client => client.installed && register(client)).map(client => client.name)
+  if (typeof token !== 'string' || !token) throw new Error('Missing AI token.')
+  localAI(e).update('other', true, token)
+  const connected = []
+  for (const [id, name] of [['code', 'Claude Code'], ['desktop', 'Claude Desktop']]) {
+    try {
+      const ai = localAI(e)
+      if (!['available', 'local'].includes(ai.status().apps[id])) continue
+      ai.update(id, true)
+      connected.push(name)
+    } catch (error) { console.error(`Could not add Duskboard to ${name}:`, error.message) }
+  }
   const variables = Object.entries(mcp.env).map(([name, value]) => `${name}=${value}`)
   const command = [mcp.command, ...mcp.args].map(part => part === 'node' ? part : `"${part}"`).join(' ')
   return { connected, command: command + (variables.length ? `, with the environment variable ${variables.join(', ')}` : '') }
@@ -144,7 +145,28 @@ function showSyncErrors(errors) {
     win.webContents.send('repo-sync-errors', errors)
 }
 
-let win
+let win, tray
+let quitting = false
+function showBoard() {
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+// Hiding keeps the same signed-in window and ten-second sync loop. An explicit Quit always stops both.
+function setTray(enabled) {
+  if (enabled === !!tray) return
+  if (!enabled) { tray.destroy(); tray = undefined; return }
+  const icon = nativeImage.createFromPath(path.join(here, 'icon.png')).resize({ width: 18, height: 18 })
+  const item = new Tray(icon)
+  item.setToolTip('Duskboard')
+  item.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show Duskboard', click: showBoard },
+    { label: 'Quit Duskboard', click: () => app.quit() },
+  ]))
+  item.on('click', showBoard)
+  tray = item
+}
 function open() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 380, autoHideMenuBar: true, backgroundColor: '#ffffff',
@@ -153,8 +175,22 @@ function open() {
   // The preload script's drag-out reaches only the server's own pages: no new windows, no other sites.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e, url) => { if (!server || new URL(url).origin !== new URL(server).origin) e.preventDefault() })
+  win.on('close', e => {
+    if (tray && !quitting) { e.preventDefault(); win.hide() }
+  })
+  if (saved().background === true) {
+    try { setTray(true) } catch (error) { console.error('Could not start the tray:', error.message) }
+  }
   win.loadURL(server || 'data:text/html,' + encodeURIComponent(ask))
 }
-app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus() })
+app.on('second-instance', showBoard)
+app.on('activate', showBoard)
+app.on('before-quit', () => { quitting = true })
 app.on('window-all-closed', () => app.quit())
-app.whenReady().then(() => { open(); keepUpdated(() => win) })
+app.whenReady().then(() => {
+  // Claude replaces its config file on save. Follow its path across replacements.
+  watchFile(files.code, { persistent: false, interval: 2500 }, checkClaude)
+  checkClaude()
+  open()
+  keepUpdated(() => win, () => { quitting = true })
+})

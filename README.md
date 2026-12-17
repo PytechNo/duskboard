@@ -8,9 +8,10 @@ Duskboard keeps them the same.
 - **Plans stay in your repos.** Add two marker lines to a repo's `TODO.md` or `PLAN.md`, and Duskboard keeps the tasks
   between them in step with the board, both ways: tick a box in the file and the board follows, and the other way round.
   Any agent that reads Markdown can follow the plan.
-- **Works with your AI assistants.** An MCP server gives Claude Code, Claude Desktop and other MCP clients the board's
-  tools: list, create and update tasks, and see which board changes a repo's files don't reflect yet. Duskboard runs no
-  model of its own, so there's no AI bill.
+- **Works with your AI assistants.** An MCP server gives Codex, Claude Code, Claude Desktop and other MCP clients the board's
+  tools: list, create and update tasks, and see which board changes a repo's files don't reflect yet. Claude on the web
+  and your phone connects to the server's `/mcp` address by signing in to your board. Duskboard runs no model of its
+  own, so there's no AI bill.
 - **Live on every device.** A change on one PC or phone shows up on every open board within a second.
 - **Yours to run.** One small container with a SQLite database and daily backups. No external services.
 
@@ -75,7 +76,8 @@ The first account comes from the setup code. To add someone, or to reset a passw
 docker compose exec duskboard node server/index.js add-user <name>
 ```
 
-It prints a new password. Resetting a password signs that account out everywhere, AI tokens included.
+It prints a new password. Resetting a password signs that account out everywhere, AI tokens and connected apps
+included.
 
 ### Backups and updates
 
@@ -92,6 +94,7 @@ It prints a new password. Resetting a password signs that account out everywhere
 | `TZ` | `UTC` | The time zone that decides what "today" is for AI tasks |
 | `DUSKBOARD_DB` | `/data/duskboard.db` | Where the database is; backups go in a `backups` folder beside it |
 | `PORT` | `8080` | The port the server listens on inside the container |
+| `DUSKBOARD_ORIGIN` | | Your board's public address, such as `https://board.example.com`, where apps connecting to `/mcp` sign in. Without it, the server uses the address each request came to, as your proxy forwards it |
 
 ## The desktop app
 
@@ -129,10 +132,24 @@ share their settings and sign-in, and only one runs at a time. Installing a rele
 
 ## Connect your AI assistants
 
-**From the desktop app:** Settings → **Connect AI assistants**. It creates a token on your server and adds the
-`duskboard` MCP server to Claude Code and Claude Desktop, keeping the rest of their settings. An installed app runs the
-MCP server with its own executable, so you don't need Node. On Windows, installing an update stops any MCP server
-that is running. In Claude Code, `/mcp` reconnects it.
+In the desktop app, open **Settings → Manage AI assistants**. Choose the apps you want to connect on this computer.
+They share one token for the selected board. Duskboard runs the local MCP server with its own executable.
+
+| App | Setup |
+| --- | --- |
+| Codex | Click **Connect** once for the desktop app, CLI and IDE on this computer. Restart Codex. |
+| Claude Code | Click **Connect** for local repo detection and immediate sync. Start a new session. |
+| Claude Desktop Chat, web and mobile | Set up one web connector as described below. For a private board, choose **Use local** in the desktop app and restart Claude Desktop. |
+| Other local clients | Open **Other local apps and shared token**, save a token if needed and copy the MCP configuration. |
+
+**Using Claude Code and the web connector together?** Keep Claude Code connected locally. For an older local setup,
+click **Hide duplicate web tools** if offered. Start a new Code session and restart Claude Desktop if it's open.
+The CLI and Desktop's **Code** tab use the local tools, even if both servers appear in the list. This hides web
+tools for all Duskboard boards in Claude Code on this computer. Chat, web, mobile and Codex keep their own connections.
+If Desktop Chat also has a local entry, first check the web connector works, then remove just **Claude Desktop**.
+
+Click **Remove** next to **Claude Code** to restore web access in Code. Duskboard clears only the filters it added.
+If you remove the local server outside Duskboard, cleanup runs while Duskboard is open or the next time it starts.
 
 **By hand**, for another MCP client or a computer without the desktop app:
 
@@ -147,10 +164,27 @@ that is running. In Claude Code, `/mcp` reconnects it.
    ```
 
    With the desktop app installed, you can use it instead of a checkout and Node. Run the app's executable with
-   `ELECTRON_RUN_AS_NODE=1` set, on `resources/app.asar.unpacked/mcp.mjs` in its install folder. When it finds no
-   Claude app, Settings → **Connect AI assistants** gives the full command for this computer.
+   `ELECTRON_RUN_AS_NODE=1` set, on `resources/app.asar.unpacked/mcp.mjs` in its install folder.
+   For Codex with a checkout and a token already saved by Duskboard, run
+   `codex mcp add duskboard -- node /path/to/duskboard/electron/mcp.js`.
 
 A new session then has the board's tools. When it's started inside a repo, new tasks link to that repo by default.
+
+**Over the web**, for Claude on the web, on your phone and in its desktop app, or any app that takes a remote MCP
+server: the server answers MCP at `/mcp`, and an app connects by signing in to your board. Your board must be on HTTPS
+and reachable from the internet, since Claude connects from Anthropic's servers, not from your computer.
+
+1. Copy the URL from **Web and mobile** in Duskboard. In Claude, add a custom web connector and paste the URL, such as `https://board.example.com/mcp`.
+2. Click **Connect**. Your board opens: sign in if it asks, check the app's name, and click **Allow**.
+
+Connectors added on claude.ai are also available in Claude's desktop and mobile apps. Claude Code can connect the same
+way, also to a board on your own network: `claude mcp add --transport http duskboard https://board.example.com/mcp`,
+then `/mcp` in a session to sign in. An app that can't sign in can send a token from `add-token` instead, as the
+header `Authorization: Bearer <token>`.
+
+Web tools use the prefix `duskboard_web_`, as in `duskboard_web_list_tasks`. Refresh the connector's tool list
+after upgrading from a server with unprefixed names. Web tools can't reach your files or sync a repo's planning
+block. Changing your password disconnects every app.
 
 ## Keep a repo's plan in step
 
@@ -168,8 +202,11 @@ Duskboard writes each task linked to the repo between them: its title, status an
 on the board, and the other side follows. When both change the same thing, the board wins and the file's version is
 kept as a note in the block. Write anything else outside the markers: Duskboard leaves it alone.
 
-The desktop app syncs every repo it finds while it's open. The MCP server syncs the repo its session runs in, when it
-starts and after each tool call.
+The desktop app syncs opted-in repos while running. To keep syncing after closing the window, enable **Sync planning
+files when the window is closed** under **Manage AI assistants**. Quit Duskboard from the tray to stop.
+The local MCP server syncs the repo its session runs in, when it
+starts and after each tool call. Apps connected over the web at `/mcp` don't sync files: their changes reach a repo's
+block the next time the desktop app or a local MCP server syncs it.
 
 ## Develop
 

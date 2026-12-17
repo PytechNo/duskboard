@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('duskboard', {
     return () => ipcRenderer.removeListener('repo-sync-errors', listener)
   },
   connectAI: token => ipcRenderer.invoke('connect-ai', token),
+  aiStatus: () => ipcRenderer.invoke('ai-status'),
+  aiUpdate: (id, enable, token) => ipcRenderer.invoke('ai-update', id, enable, token),
   // Calls back with { version } once a new version has downloaded, at once if it already has (electron/updates.js).
   onUpdateReady: callback => {
     const listener = (_event, update) => callback(update)

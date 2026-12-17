@@ -36,7 +36,7 @@ export function HostedSignIn({ emailEnabled, link, token }: { emailEnabled: bool
     setMode(next)
     setError('')
     setSent(false)
-    history.replaceState(null, '', '/')
+    history.replaceState(null, '', location.pathname + location.search)
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -44,7 +44,9 @@ export function HostedSignIn({ emailEnabled, link, token }: { emailEnabled: bool
     setError('')
     try {
       await post(mode, { ...Object.fromEntries(new FormData(event.currentTarget)), ...(activating && { token }) })
-      if (mode === 'login' || activating) location.replace('/')
+      // Signing in for an AI app's request (src/Connect.tsx) comes back to it.
+      if ((mode === 'login' || activating) && location.pathname === '/oauth/authorize') location.reload()
+      else if (mode === 'login' || activating) location.replace('/')
       else setSent(true)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }

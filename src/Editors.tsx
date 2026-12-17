@@ -1,7 +1,8 @@
 import { useContext, useRef, useState } from 'react'
-import { HostedContext, WorkspaceSettings, workspaceHeaders } from './Hosted'
-import { Bot, Check, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react'
-import { aiConnected, Choice, DatePicker, DragOut, GroupLabel, Modal, PriorityLabel, projectIcons, server, StatusIcon, type AIConnection } from './ui'
+import { HostedContext, WorkspaceSettings } from './Hosted'
+import { Assistants } from './Assistants'
+import { Check, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react'
+import { Choice, DatePicker, DragOut, GroupLabel, Modal, PriorityLabel, projectIcons, server, StatusIcon } from './ui'
 import { colors, dayKey, icons, parsePlan, priorities, setStatus, statuses, validRepo, type Plan, type Profile, type Project, type Task } from './model'
 
 export function TaskEditor({ initial, projects, today, existing, close, save, remove, addProject, preview }: {
@@ -188,7 +189,6 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
   const [user, setUser] = useState(plan.user)
   const [backup, setBackup] = useState<Plan>()
   const [error, setError] = useState(false)
-  const [ai, setAi] = useState<{ result?: AIConnection } | 'error'>()
   const file = useRef<HTMLInputElement>(null)
   return <Modal title="Settings" close={close} className="small-dialog">
     <form onSubmit={e => { e.preventDefault(); if (user.trim()) save({ ...plan, user: user.trim() }) }}>
@@ -218,16 +218,7 @@ export function Settings({ plan, close, save, preview }: { plan: Plan; close: ()
           }} />
           {error && <div className="danger" role="alert">Choose a valid Duskboard or Workplan JSON backup.</div>}
         </div>
-        {server && window.duskboard && <div className="field">
-          AI assistants
-          <p>{ai && ai !== 'error' ? aiConnected(ai.result)
-            : 'Let Claude and other AI assistants on this computer read and change the board.'}</p>
-          <div className="row"><button type="button" className="btn" onClick={() => fetch('/api/token', { method: 'POST',
-            headers: { 'content-type': 'application/json', ...workspaceHeaders(hosted) }, body: '{}' }).then(r => r.ok ? r.json() : Promise.reject())
-            .then(({ token }) => window.duskboard!.connectAI(token)).then(result => setAi({ result }), () => setAi('error'))}>
-            <Bot size={16} />Connect AI assistants</button></div>
-          {ai === 'error' && <div className="danger" role="alert">Couldn't connect. Try again.</div>}
-        </div>}
+        {server && <Assistants />}
       </div>
       <footer className="dialog-actions">
         <button type="button" className="btn end" onClick={close}>Cancel</button>

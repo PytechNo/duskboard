@@ -11,13 +11,14 @@ import path from 'node:path'
 const { autoUpdater } = updater
 const every = 4 * 3600e3
 
-export function keepUpdated(window) {
+export function keepUpdated(window, beforeRestart) {
   let ready = null
   // The page asks once it loads, since a download that finished before then sent its news to no one.
   ipcMain.handle('update-ready', () => ready)
   ipcMain.handle('restart-to-update', e => {
     if (!ready || e.sender !== window()?.webContents) return
     // Silently, on Windows, as the app was installed, and opening again once it's done.
+    beforeRestart()
     autoUpdater.quitAndInstall(true, true)
   })
   if (!app.isPackaged) return

@@ -26,14 +26,24 @@ export function ProjectTag({ project }: { project: Project }) {
 }
 
 declare global {
-  // Set by the desktop app's preload script. connectAI gives the Claude apps it set up and the command for other AI
-  // apps; desktop apps from before that give nothing. onUpdateReady calls back once an installed app has downloaded
-  // a new version, which restartToUpdate installs.
+  // The server page also runs inside earlier desktop shells with just the original connectAI button.
   interface Window { duskboard?: { dragTask: (task: Task, project: string) => void
     onRepoSyncErrors?: (callback: (errors: string[]) => void) => () => void
     connectAI: (token: string) => Promise<AIConnection | undefined>
+    aiStatus?: () => Promise<AssistantStatus>
+    aiUpdate?: (id: AssistantId | 'other' | 'cloud' | 'background', enable: boolean, token?: string) => Promise<AssistantStatus>
     onUpdateReady?: (callback: (update: { version: string }) => void) => () => void
     restartToUpdate?: () => Promise<void> } }
+}
+export type AssistantId = 'codex' | 'code' | 'desktop'
+export type AssistantStatus = {
+  background: boolean
+  apps: Record<AssistantId, 'missing' | 'available' | 'local' | 'custom' | 'invalid'>
+  filter: 'local' | 'custom' | 'off' | 'invalid'
+  userFilter: boolean
+  tokenId?: string
+  url: string
+  launch: { command: string; args: string[]; env?: Record<string, string> }
 }
 export type AIConnection = { connected: string[]; command: string }
 // What Settings says once Connect AI assistants has run.

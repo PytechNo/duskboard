@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { parse } from 'smol-toml'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { serve } from './serve'
@@ -11,7 +12,8 @@ import { serve } from './serve'
 // Each app and MCP session uses the test's settings and repositories.
 async function launch(dir: string, server: string, password?: string) {
   const app = await _electron.launch({ args: ['.', '--user-data-dir=' + join(dir, 'app')], env: { ...process.env,
-    DUSKBOARD_SERVER: server, CLAUDE_CONFIG_DIR: join(dir, 'claude-code'), APPDATA: join(dir, 'appdata'), DUSKBOARD_REPOS: join(dir, 'repos') } })
+    HOME: dir, DUSKBOARD_SERVER: server, CODEX_HOME: join(dir, 'codex'), CLAUDE_CONFIG_DIR: join(dir, 'claude-code'),
+    APPDATA: join(dir, 'appdata'), DUSKBOARD_REPOS: join(dir, 'repos') } })
   const page = await app.firstWindow()
   if (password) {
     await page.getByLabel('Name').fill('tester')
@@ -48,10 +50,16 @@ test('the desktop app signs in to the server once, and every change is saved the
 })
 
 test('the desktop app asks for the address once, and connects the AI assistants on this computer', async () => {
+  test.setTimeout(45_000)
   const { dir, server, password } = await setup()
   // Claude Code has run here and has a server of its own; Claude Desktop is installed but has no settings file yet.
   const code = join(dir, 'claude-code', '.claude.json')
-  const desktop = join(dir, 'appdata', 'Claude', 'claude_desktop_config.json')
+  const desktop = join(dir, process.platform === 'darwin' ? 'Library/Application Support' : 'appdata', 'Claude', 'claude_desktop_config.json')
+  const settings = join(dirname(code), 'settings.json')
+  const codex = join(dir, 'codex', 'config.toml')
+  const original = '# My settings\n[mcp_servers.other]\ncommand = "other"\n'
+  await mkdir(dirname(codex))
+  await writeFile(codex, original)
   await mkdir(dirname(code), { recursive: true })
   await mkdir(dirname(desktop), { recursive: true })
   await writeFile(code, JSON.stringify({ numStartups: 3, mcpServers: { other: { command: 'other' } } }))
@@ -62,8 +70,25 @@ test('the desktop app asks for the address once, and connects the AI assistants 
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('button', { name: 'Connect AI assistants' }).click()
-  await expect(page.getByText('Connected: Claude Code and Claude Desktop can read and change the board.')).toBeVisible()
+  await page.getByRole('button', { name: 'Manage AI assistants' }).click()
+  const panel = page.getByRole('dialog', { name: 'AI assistants' })
+  await expect(panel.getByText(server.url + '/mcp')).toBeVisible()
+  await panel.getByRole('button', { name: 'Connect Codex' }).click()
+  await expect(panel.getByRole('button', { name: 'Remove Codex' })).toBeVisible()
+  const saved = join(dir, 'app', 'connection.json')
+  const initial = JSON.parse(await readFile(saved, 'utf8'))
+  expect(initial).toEqual({ server: server.url, token: expect.any(String) })
+  const toml = await readFile(codex, 'utf8')
+  expect(toml.startsWith(original)).toBe(true)
+  expect(toml).not.toContain(initial.token)
+  expect(parse(toml).mcp_servers).toMatchObject({ duskboard: { command: 'node', args: [join(process.cwd(), 'electron', 'mcp.js')] } })
+  const rules = { deniedMcpServers: [{ serverUrl: server.url + '/mcp' }], permissions: { deny: ['mcp__*__duskboard_web_*'] } }
+  await panel.getByRole('button', { name: 'Connect Claude Code' }).click()
+  await expect(panel.getByText(/duplicate web tools hidden/)).toBeVisible()
+  expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual(rules)
+  await expect(readFile(desktop, 'utf8')).rejects.toThrow()
+  await panel.getByRole('button', { name: 'Connect Claude Desktop' }).click()
+  await expect(panel.getByRole('button', { name: 'Remove Claude Desktop' })).toBeVisible()
 
   // Each Claude app now starts mcp.js, and keeps the rest of its settings.
   const mcp = join(process.cwd(), 'electron', 'mcp.js')
@@ -71,19 +96,44 @@ test('the desktop app asks for the address once, and connects the AI assistants 
   expect(JSON.parse(await readFile(code, 'utf8'))).toEqual({ numStartups: 3, mcpServers: { other: { command: 'other' }, duskboard: entry } })
   expect(JSON.parse(await readFile(desktop, 'utf8'))).toEqual({ mcpServers: { duskboard: { command: 'node', args: [mcp] } } })
 
-  // Settings that aren't valid JSON are left alone, and the message names only the apps connected.
+  // One local token is shared. Opening Settings checks it without issuing another.
+  expect(JSON.parse(await readFile(saved, 'utf8')).token).toBe(initial.token)
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Manage AI assistants' }).click()
+  await expect(panel.getByText('Local setup saved', { exact: true })).toHaveCount(2)
+  await panel.getByRole('button', { name: 'Remove Claude Code' }).click()
+  await expect(panel.getByRole('button', { name: 'Connect Claude Code' })).toBeVisible()
+  expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({})
+  expect(JSON.parse(await readFile(saved, 'utf8'))).toEqual(initial)
+  expect(JSON.parse(await readFile(desktop, 'utf8')).mcpServers.duskboard.command).toBe('node')
+  expect(await readFile(codex, 'utf8')).toBe(toml)
+  await panel.getByRole('button', { name: 'Connect Claude Code' }).click()
+  await expect(panel.getByText(/duplicate web tools hidden/)).toBeVisible()
+  expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual(rules)
+  await panel.getByText('Switch both Claude apps to web only').click()
+  await panel.getByRole('button', { name: 'Use only the web connector for Claude' }).click()
+  await expect(panel.getByRole('button', { name: 'Connect Claude Code' })).toBeVisible()
+  expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({})
+  expect(JSON.parse(await readFile(code, 'utf8')).mcpServers).toEqual({ other: { command: 'other' } })
+  expect(JSON.parse(await readFile(desktop, 'utf8')).mcpServers).toEqual({})
+  expect(await readFile(codex, 'utf8')).toBe(toml)
+  await panel.getByRole('button', { name: 'Remove Codex' }).click()
+  await expect(panel.getByRole('button', { name: 'Connect Codex' })).toBeVisible()
+  expect(await readFile(codex, 'utf8')).toBe(original)
+
+  // A malformed config only disables that app. The other launch commands still work.
   await writeFile(desktop, '{ broken')
-  await page.getByRole('button', { name: 'Connect AI assistants' }).click()
-  await expect(page.getByText('Connected: Claude Code can read and change the board.')).toBeVisible()
+  await panel.getByRole('button', { name: 'Connect Claude Code' }).click()
+  await expect(panel.getByText(/duplicate web tools hidden/)).toBeVisible()
+  await expect(panel.getByText(/Check the app’s settings file/)).toBeVisible()
   expect(await readFile(desktop, 'utf8')).toBe('{ broken')
 
-  // The command Claude Code was given reads the address and token from the app's folder, without any variable set.
-  const saved = join(dir, 'app', 'connection.json')
-  expect(JSON.parse(await readFile(saved, 'utf8'))).toEqual({ server: server.url, token: expect.any(String) })
-  // MCP syncs its working directory on startup, even before the first tool call.
+  // The local server still selects the current repo, returns local paths and syncs before replying.
   const repos = join(dir, 'repos')
   const checkout = join(repos, 'isolated-session')
   await mkdir(join(checkout, '.git'), { recursive: true })
+  const plan = join(checkout, 'PLAN.md')
+  await writeFile(plan, '<!-- duskboard:start -->\n<!-- duskboard:end -->\n')
   const client = new Client({ name: 'test', version: '1' })
   try {
     await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, cwd: checkout,
@@ -91,13 +141,68 @@ test('the desktop app asks for the address once, and connects the AI assistants 
         DUSKBOARD_REPOS: repos } as Record<string, string> }))
     expect(client.getInstructions()).toContain('working in the isolated-session repository')
     expect(client.getInstructions()).toContain(repos)
+    expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual([
+      'create_project', 'create_task', 'delete_task', 'list_tasks', 'mark_synced', 'rename_repo',
+      'repo_changes', 'update_project', 'update_task',
+    ])
+    expect((await client.callTool({ name: 'list_tasks', arguments: {} })).isError).toBeFalsy()
+    const created = await client.callTool({ name: 'create_task', arguments: { title: 'Local task' } })
+    expect(created.isError).toBeFalsy()
+    const result = JSON.parse((created.content as { text: string }[])[0].text)
+    expect(result.task.repos).toEqual(['isolated-session'])
+    expect(result.repositories['isolated-session']).toEqual({ path: checkout, files: ['PLAN.md'] })
+    expect(await readFile(plan, 'utf8')).toContain('## Local task')
+
+    await panel.getByText('Other local apps and shared token').click()
+    await panel.getByRole('button', { name: 'Remove shared token' }).click()
+    await expect(panel.getByText('Local setup needs a token')).toBeVisible()
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({})
+    await expect.poll(async () => (await client.listTools()).tools.length, { timeout: 7000 }).toBe(0)
+    await panel.getByRole('button', { name: 'Restore local access' }).click()
+    await expect(panel.getByText(/duplicate web tools hidden/)).toBeVisible()
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual(rules)
+    await expect.poll(async () => (await client.listTools()).tools.length, { timeout: 7000 }).toBe(9)
     expect((await client.callTool({ name: 'list_tasks', arguments: {} })).isError).toBeFalsy()
   } finally { await client.close() }
+  // Simulate "claude mcp remove" while Duskboard is running.
+  await writeFile(code, JSON.stringify({ numStartups: 3, mcpServers: { other: { command: 'other' } } }))
+  await expect.poll(async () => JSON.parse(await readFile(settings, 'utf8')), { timeout: 7000 }).toEqual({})
+  expect(JSON.parse(await readFile(saved, 'utf8'))).toEqual({ server: server.url, token: expect.any(String) })
   await app.close();
 
   ({ app, page } = await launch(dir, ''))
   await expect(page.getByRole('heading', { name: 'All tasks' })).toBeVisible()
   await app.close()
+})
+
+test('background sync is opt-in, continues with the window hidden and stops on quit', async () => {
+  test.setTimeout(45_000)
+  const { dir, server, password } = await setup()
+  const repo = join(dir, 'repos', 'work')
+  await mkdir(join(repo, '.git'), { recursive: true })
+  const plan = join(repo, 'PLAN.md')
+  await writeFile(plan, '<!-- duskboard:start -->\n<!-- duskboard:end -->\n')
+  const { app, page } = await launch(dir, server.url, password)
+  try {
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'Manage AI assistants' }).click()
+    const toggle = page.getByRole('checkbox', { name: 'Sync planning files when the window is closed' })
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    // The address came from DUSKBOARD_SERVER. Enabling tray sync should only save the preference.
+    expect(JSON.parse(await readFile(join(dir, 'app', 'connection.json'), 'utf8'))).toEqual({ background: true })
+    const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    await expect.poll(visible).toBe(false)
+    const response = await fetch(server.url + '/agent', { method: 'POST',
+      headers: { authorization: 'Bearer ' + server.cli('add-token', 'tester'), 'content-type': 'application/json' },
+      body: JSON.stringify({ tool: 'create_task', args: { title: 'From another device', repos: ['work'] } }) })
+    expect(response.ok).toBe(true)
+    await expect.poll(() => readFile(plan, 'utf8'), { timeout: 20_000 }).toContain('From another device')
+    await app.evaluate(({ app }) => { app.emit('activate') })
+    await expect.poll(visible).toBe(true)
+  } finally { await app.close() }
 })
 
 test('the signed-in desktop syncs PLAN.md without connecting an assistant and recovers from an ambiguous opt-in', async () => {

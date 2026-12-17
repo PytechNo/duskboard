@@ -350,6 +350,30 @@ svg:is(.purple,.orange,.blue,.pink,.teal,.indigo,.green,.gray) { color: var(--in
   border-radius: 12px; box-shadow: 0 2px 8px #18162a16; outline: none;
 }
 .small-dialog { width: min(414px, calc(100vw - 32px)); }
+.ai-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+.ai-dialog .dialog-body { overflow-y: auto; scrollbar-width: thin; }
+.ai-dialog h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 14px; }
+.ai-dialog .dialog-actions { color: #545562; font-size: 13px; }
+.ai-apps { border: 1px solid var(--line); border-radius: 9px; margin: 12px 0 9px; }
+.ai-app { display: flex; align-items: center; gap: 12px; padding: 11px 13px; font-size: 13.5px; }
+.ai-app + .ai-app { border-top: 1px solid var(--line); }
+.ai-app > svg { color: var(--active); }
+.ai-app strong { font-weight: 570; }
+.ai-app small { font-size: 12.5px; display: block; color: var(--muted); }
+.ai-app small.selected { color: #23714e; }
+.ai-app .btn { margin-left: auto; height: 31px; font-size: 13px; padding: 0 10px; }
+.ai-dialog summary { color: var(--active); cursor: pointer; font-size: 13px; margin: 9px 0; }
+.ai-dialog .danger { color: var(--red); }
+.ai-copy { display: flex; align-items: start; gap: 10px; background: var(--subtle); padding: 6px 8px 6px 12px;
+  border-radius: 7px; margin: 9px 0; }
+.ai-copy code { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; user-select: all; }
+.ai-copy button { margin-left: auto; }
+.ai-notice { padding: 11px 13px; color: #48455f; font-size: 13px; line-height: 1.55; background: #f6f5ff; border-radius: 8px; }
+.ai-notice .text-btn { white-space: normal; text-align: left; }
+.ai-sync { padding-top: 14px; border-top: 1px solid var(--line); }
+.ai-sync label { display: flex; align-items: start; gap: 8px; font-weight: 550; font-size: 13.5px; cursor: pointer; }
+.ai-sync input { accent-color: var(--primary); margin: 3px 0 0; }
+.ai-sync p { margin: 5px 0 0 21px; }
 .sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
 .sign-in h1 { font-size: 16px; letter-spacing: -.3px; }
 .hosted-sign-in { background: var(--canvas); }

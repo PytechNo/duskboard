@@ -48,19 +48,49 @@ While you're signed in and the app is open, it syncs each opted-in repository's 
 
 ## AI assistants (MCP)
 
-`electron/mcp.js` is an MCP server. It lets Claude, or any other MCP client, list, create, update, close and delete
+`electron/mcp.js` is an MCP server. It lets Codex, Claude and other MCP clients list, create, update, close and delete
 tasks. It works through the server with a token, even when no board is open: changes appear on every open board at
 once, with an **Undo** notice.
 
-**Connect AI assistants**, in the desktop app's Settings, saves the board's address and a new token in the app's folder
-(`connection.json` in `%APPDATA%\Duskboard` on Windows, `~/Library/Application Support/Duskboard` on macOS,
-`~/.config/Duskboard` on Linux), where `mcp.js` reads them at each call. It also adds `mcp.js` as the `duskboard` MCP
-server to each Claude app it finds, changing nothing else in their settings: Claude Code (`~/.claude.json`, once Claude
-Code has run) and Claude Desktop (`claude_desktop_config.json`). New Claude Code sessions then have the tools; Claude
-Desktop needs a restart. Clicking again makes a new token and adds the server again, for example after moving the
-checkout. `DUSKBOARD_SERVER` and `DUSKBOARD_TOKEN`, when set, come first.
+The server also answers MCP itself at `/mcp`, with the same tools, for apps that reach it over the web, such as Claude
+on the web and the phone. Those apps sign in with OAuth: the app sends you to your board, you sign in and click
+**Allow**, and the app gets access tokens that open `/mcp` only. They last an hour and the app renews them, for as long
+as it is used at least every 90 days. The app can't reach your files, so results don't list local folders, and it
+doesn't sync planning blocks. A new password disconnects every app. Each tool is marked as only reading
+(**list_tasks**, **repo_changes**), only adding (**create_task**, **create_project**, **mark_synced**), or able to
+change or remove what you wrote (the others), so the app can ask you before those.
 
-The tools:
+**Manage AI assistants**, in the desktop app's Settings, saves the board's address and a shared token in the app's folder
+(`connection.json` in `%APPDATA%\Duskboard` on Windows, `~/Library/Application Support/Duskboard` on macOS,
+`~/.config/Duskboard` on Linux), where `mcp.js` reads them at each call. `DUSKBOARD_SERVER` and `DUSKBOARD_TOKEN`,
+when set, come first. Choosing **Use this board** after switching workspaces redirects all assistants sharing the
+saved token. **Remove** unregisters one app. **Remove shared token** forgets the local copy and hides local tools
+until you restore access. Changing your password revokes all tokens on the server.
+
+Open an app once before connecting it. Duskboard adds the `duskboard` server only to the clients you select.
+
+- **Codex** shares a `[mcp_servers.duskboard]` entry in `~/.codex/config.toml` (or `CODEX_HOME`) between desktop,
+  CLI and IDE. It runs in the session's working directory. Restart Codex after changing the entry.
+- **Claude Code** reads the local server from `~/.claude.json`. Click **Connect**, or **Hide duplicate web tools**
+  if offered for an older local setup. Start a new Code session and restart Claude Desktop if it's open.
+- **Claude Desktop** can use the account's web connector. **Use local** adds an entry to `claude_desktop_config.json`
+  for boards that Claude's servers cannot reach. If you switch Chat to a web connector, remove just **Claude Desktop**
+  to keep local repo features in Code. Restart Claude Desktop after changing it.
+
+**How Claude Code handles duplicates.** The CLI skips the board's `/mcp` URL through `deniedMcpServers`.
+Desktop's Code tab can receive an account connector separately under a generated name. A `permissions.deny`
+rule, `mcp__*__duskboard_web_*`, hides web tools for all Duskboard boards in Claude Code on this computer.
+Both server names may still appear. Both rules live in `~/.claude/settings.json`. This file and `.claude.json`
+respect `CLAUDE_CONFIG_DIR`. Chat, mobile and other connectors keep working independently.
+
+Removing Claude Code, switching both Claude apps to web only, or removing the shared token clears the rules
+Duskboard added. Any matching rules you already had stay in place. If you remove the server outside the app,
+Duskboard checks for that change while running and at startup. Start a new Code session after disconnecting.
+For an invalid settings warning, fix the file in the app and reopen the panel. The panel shows local settings
+and cannot see your Claude account's connectors.
+
+The following are the local tool names. Over HTTP each name starts with `duskboard_web_`, for example
+`duskboard_web_list_tasks`. Refresh cached tool lists after upgrading the server.
 
 - **list_tasks**: projects (with their profile and the repos their tasks use) and unfinished tasks across every
   profile, optionally for one project or status.
@@ -112,7 +142,9 @@ Repeated checklist labels are matched in order: ticking the second "Review" upda
 If the planning file contains Git conflict markers, or Git lists it as unmerged, Duskboard pauses sync for that repo.
 Resolve the conflict and stage the file to resume.
 
-The signed-in desktop app checks for changes every ten seconds while it's open. It shows sync failures on the board
+The signed-in desktop app checks for changes every ten seconds while running. **Sync planning files when the window
+is closed** in **Manage AI assistants** keeps the app in the tray when you close its window. This is off by default.
+Use **Show Duskboard** to reopen it and **Quit Duskboard** to stop background sync. It shows sync failures on the board
 and retries on the next check. The MCP server syncs its session's own checkout when it starts and after each tool call.
 You decide when to commit planning file changes.
 

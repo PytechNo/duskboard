@@ -5,6 +5,7 @@ import { openAccounts, emailAddress, exportBoard, migrate, transaction } from '.
 import { workspacePool } from './workspace.js'
 import { billing, day, writable } from './billing.js'
 import { backups } from './backups.js'
+import { oauth } from './oauth.js'
 
 async function deliver(env, email, kind, link) {
   if (!env.RESEND_API_KEY || !env.DUSKBOARD_FROM) throw fail(503, 'Email delivery is not configured.')
@@ -34,6 +35,8 @@ export function openHosted(folder, legacy, { env = process.env, mail = deliver, 
   const home = user => db.prepare(`SELECT w.id FROM workspaces w JOIN members m ON w.id=m.workspace
     WHERE m.user=? ORDER BY w.status='complimentary' DESC, w.owner=? DESC, w.plan='personal' DESC LIMIT 1`).get(user, user)?.id
   const auth = authentication(db, { membership, home })
+  // OAuth grants for /mcp live here too, each naming its workspace as a session does.
+  const grants = oauth(db, { hosted: true, membership, configuredOrigin: origin.origin })
   const account = email => db.prepare('SELECT * FROM accounts WHERE email=?').get(email)
   const count = workspace => db.prepare('SELECT count(*) AS n FROM members WHERE workspace=?').get(workspace).n
   const mailByIP = rateLimit(20)
@@ -79,6 +82,7 @@ export function openHosted(folder, legacy, { env = process.env, mail = deliver, 
         db.prepare('UPDATE accounts SET hash=? WHERE id=?').run(hashPassword(password), id)
         db.prepare('DELETE FROM sessions WHERE user=?').run(id)
         db.prepare('DELETE FROM tokens WHERE user=?').run(id)
+        grants.revokeUser(id)
         db.prepare("DELETE FROM links WHERE email=? AND kind='reset'").run(email)
       }
       if (workspace) {
@@ -166,5 +170,5 @@ export function openHosted(folder, legacy, { env = process.env, mail = deliver, 
     }
     return backup()
   }
-  return { db, auth, pool, publicRoutes, privateRoutes, summary, maintenance, emailEnabled, close() { pool.close(); db.close() } }
+  return { db, auth, grants, pool, publicRoutes, privateRoutes, summary, maintenance, emailEnabled, close() { pool.close(); db.close() } }
 }
