@@ -105,7 +105,8 @@ planning blocks in your local repos in step while it's open.
 Download it from the [latest release](https://github.com/PytechNo/duskboard/releases/latest):
 
 - **Windows:** `Duskboard-Setup-<version>.exe`. It installs for your account, with no administrator prompt.
-- **macOS:** the `.dmg`, `arm64` for Apple silicon or `x64` for an Intel Mac.
+- **macOS:** the `.dmg`, `arm64` for Apple silicon or `x64` for an Intel Mac. A release that isn't notarized opens only
+  once allowed: open it, then click **Open Anyway** in System Settings → Privacy & Security.
 - **Linux:** `Duskboard-x86_64.AppImage`. Make it executable, then run it.
 
 It asks for your server's address once. It looks for repos in `Documents/GitHub` in your home folder. To look

@@ -93,7 +93,7 @@ look there.
 ### Signing
 
 The desktop builds are signed only when these repository secrets are set. Without them, they are built and published
-unsigned.
+unsigned, except the Mac app, which is then signed ad hoc so that its signature stays valid.
 
 | Secret | What it is |
 |---|---|
