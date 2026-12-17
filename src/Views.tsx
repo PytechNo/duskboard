@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
@@ -120,9 +120,23 @@ const collision: CollisionDetection = args => {
 }
 
 export function Board({ sections, query }: { sections: Section[]; query: string }) {
-  const { group, tasks, today, reorder, order } = useContext(TaskContext)
+  const { group, tasks, today, reorder, order, projects } = useContext(TaskContext)
   const [active, setActive] = useState<Task>()
   const board = useRef<HTMLDivElement>(null)
+  // Desktop app: a card dragged past the window's edge leaves the board and carries on as DragOut's Markdown file drag.
+  useEffect(() => {
+    const desktop = window.duskboard
+    if (!active || !desktop) return
+    const leave = (e: MouseEvent) => {
+      if (e.clientX >= 0 && e.clientY >= 0 && e.clientX < innerWidth && e.clientY < innerHeight) return
+      window.removeEventListener('mousemove', leave)
+      // dnd-kit has no cancel call, but its sensors cancel on an Escape keydown. It reads e.code; the sidebar's handler reads e.key.
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }))
+      desktop.dragTask(active, projects.find(p => p.id === active.project)!.name)
+    }
+    window.addEventListener('mousemove', leave)
+    return () => window.removeEventListener('mousemove', leave)
+  }, [active, projects])
   useLayoutEffect(() => {
     const container = board.current!
     const columns = container.querySelectorAll<HTMLElement>('.stack')
