@@ -20,7 +20,8 @@ export function Sidebar({ plan, today, scope, select, editProject, profiles, pro
   switchProfile: (id: string) => void; editProfile: (profile?: Profile) => void; settings: () => void; toggle: () => void
 }) {
   const initials = plan.user.trim().split(/\s+/).slice(0,2).map(name => name[0]).join('').toUpperCase()
-  const count = (key: string) => plan.tasks.filter(t => inScope(t, key, today)).length
+  // Today's count is what's left to do, not what's already in its Done column.
+  const count = (key: string) => plan.tasks.filter(t => inScope(t, key, today) && !(key === 'Today' && t.status === 'Done')).length
   return <aside className="sidebar">
     <div className="brand-row">
       <button className="brand" onClick={() => select('All tasks')}>

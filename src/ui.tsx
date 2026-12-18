@@ -8,7 +8,7 @@ import {
   Heart, House, Layers, Phone, Rocket, ShoppingBag, Wrench, X,
 } from 'lucide-react'
 import {
-  carriedOver, inScope, localDate, monthGrid, monthName, monthStart, offset, overdue, shortDate,
+  carriedOver, localDate, monthGrid, monthName, monthStart, offset, overdue, shortDate,
   type Group, type Priority, type Project, type Status, type Task,
 } from './model'
 
@@ -177,7 +177,7 @@ export function DatePicker({ task, today, change, full = false }: {
   }}>
     <Popover.Trigger asChild>
       <button type="button" title={label} aria-label={label} className={
-        (full ? 'field-btn' : 'date-btn') + (!date ? ' no-date' : isLate ? ' late' : inScope(task, 'Today', today) ? ' today' : '')
+        (full ? 'field-btn' : 'date-btn') + (!date ? ' no-date' : isLate ? ' late' : task.status !== 'Done' && date === today || carried ? ' today' : '')
       }>
         {!date ? <CalendarPlus size={15} /> : task.dateKind === 'Deadline' ? <CalendarClock size={15} /> : <CalendarDays size={15} />}
         {carried && !full ? 'Carried over' : date ? (full ? task.dateKind + ' · ' : '') + shortDate(date, today) : <span>Set date</span>}

@@ -109,7 +109,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     if (group === 'Project' && project) return section.key === project.id
     if (group !== 'Status') return true
     if (scope === 'Completed') return section.key === 'Done'
-    if (scope !== 'All tasks' && !project) return section.key !== 'Done'
+    if (scope !== 'All tasks' && scope !== 'Today' && !project) return section.key !== 'Done'
     return true
   })
 

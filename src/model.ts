@@ -75,7 +75,8 @@ export const carriedOver = (task: Task, today: string) =>
 export function inScope(task: Task, scope: string, today: string) {
   switch (scope) {
     case 'All tasks': return true
-    case 'Today': return task.status !== 'Done' && task.date === today || carriedOver(task, today)
+    // Today keeps what was finished today, whatever its date, so it fills a Done column.
+    case 'Today': return task.status === 'Done' ? task.completed === today : task.date === today || carriedOver(task, today)
     case 'Upcoming': return task.status !== 'Done' && task.date > today
     case 'Overdue': return overdue(task, today)
     case 'Completed': return task.status === 'Done'

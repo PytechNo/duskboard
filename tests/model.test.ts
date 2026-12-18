@@ -35,6 +35,15 @@ test('unfinished planned tasks from past days carry over into Today', () => {
   }
 })
 
+test('Today keeps tasks finished today, whatever their date, and drops them the next day', () => {
+  for (const task of [planned, port, { ...planned, date: '' }]) {
+    const done = setStatus(task, 'Done', today)
+    assert.equal(inScope(done, 'Today', today), true)
+    assert.equal(inScope(done, 'Today', offset(today, 1)), false)
+  }
+  assert.equal(inScope(setStatus(planned, 'Done', offset(today, -1)), 'Today', today), false)
+})
+
 test('calendar uses complete Monday-start local weeks across leap years and DST', () => {
   const days = monthGrid('2024-02-14')
   assert.equal(days[0], '2024-01-29')
