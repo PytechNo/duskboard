@@ -10,7 +10,7 @@ Set runtime environment variables in the deployment service. A private `hosted.j
 | --- | --- |
 | `DUSKBOARD_WORKSPACES` | Enables hosting. Use `/data/workspaces` on the persistent volume. |
 | `DUSKBOARD_ORIGIN` | The public HTTPS origin used for email links and billing redirects. |
-| `DUSKBOARD_SITE` | Optional. The public site's address, such as `https://duskboard.app`, when the board has its own `DUSKBOARD_ORIGIN`. Its `/` shows the landing page; every other request there is redirected to the same path at `DUSKBOARD_ORIGIN`. Route both addresses to the container. |
+| `DUSKBOARD_SITE` | Optional. The public site's address, such as `https://duskboard.app`, when the board has its own `DUSKBOARD_ORIGIN`. Its `/` shows the landing page; every other request there is redirected to the same path at `DUSKBOARD_ORIGIN`, which desktop apps that saved the site's address follow and save. Route both addresses to the container. |
 | `DUSKBOARD_MIGRATE_OWNER` | Email of the sole existing login for the one-time migration below. Omit on a fresh installation. |
 | `RESEND_API_KEY` and `DUSKBOARD_FROM` | A sending key and verified sender for [Resend](https://resend.com/docs/api-reference/emails/send-email). Public registration stays closed until both are set. |
 | `DUSKBOARD_TRUST_CLOUDFLARE` | Set to `1` only behind an origin restricted to Cloudflare with trusted forwarding. Otherwise request limits use the connecting address, which can be the proxy. |

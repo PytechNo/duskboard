@@ -1,5 +1,7 @@
 import { test, expect, _electron } from '@playwright/test'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -259,6 +261,30 @@ test("a planning block with another board's tasks waits until the person chooses
     await expect.poll(() => readFile(todo, 'utf8'), { timeout: 20_000 })
       .toMatch(/^# Plan\n\n<!-- duskboard:start v2 board=[0-9a-f]{12}: [^\n]+\n<!-- duskboard:end -->\n$/)
   } finally { await app.close() }
+})
+
+test('the app follows a board that moved for good to its new address, and saves it', async () => {
+  const { dir, server, password } = await setup()
+  // The board's old address now shows a website at / and sends everything else on, for good, to the board.
+  const site = createServer((req, res) => req.url === '/'
+    ? res.writeHead(200, { 'content-type': 'text/html' }).end('<!DOCTYPE html><title>Duskboard</title><p>The website</p>')
+    : res.writeHead(308, { location: server.url + req.url }).end())
+  await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve))
+  const old = `http://127.0.0.1:${(site.address() as AddressInfo).port}`
+  const saved = join(dir, 'app', 'connection.json')
+  await mkdir(dirname(saved), { recursive: true })
+  await writeFile(saved, JSON.stringify({ server: old }))
+  // No DUSKBOARD_SERVER: the app opens the address it saved.
+  const { app, page } = await launch(dir, '', password)
+  try {
+    await expect(page.getByRole('heading', { name: 'All tasks' })).toBeVisible()
+    expect(new URL(page.url()).origin).toBe(server.url)
+    expect(JSON.parse(await readFile(saved, 'utf8')).server).toBe(server.url)
+  } finally {
+    await app.close()
+    site.closeAllConnections()
+    site.close()
+  }
 })
 
 test('a task drags out of the app as a Markdown file', async () => {

@@ -179,21 +179,10 @@ test('repos show on cards and are edited as a comma-separated list of ids or fol
   await expect(card).toBeVisible()
 })
 
-test('the desktop app offers a restart once it has downloaded a new version of itself', async ({ page }) => {
-  // The desktop app's preload script, as far as updates go: the test says when a download finishes.
-  await page.addInitScript(() => {
-    const state = window as unknown as { updateReady?: (update: { version: string }) => void; restarts: number }
-    state.restarts = 0
-    window.duskboard = { dragTask: () => {}, connectAI: async () => undefined,
-      onUpdateReady: callback => { state.updateReady = callback; return () => {} },
-      restartToUpdate: async () => { state.restarts++ } }
-  })
+test("the desktop app shows no board on a page that isn't the server's, such as the site at an address the board left", async ({ page }) => {
+  // The desktop app's preload script, on a page without the server mark.
+  await page.addInitScript(() => { window.duskboard = { dragTask: () => {}, connectAI: async () => undefined } })
   await page.reload()
-  const restart = page.getByRole('button', { name: 'Restart to update', exact: true })
-  await expect(page.getByRole('heading', { name: 'All tasks' })).toBeVisible()
-  await expect(restart).toHaveCount(0)
-  await page.evaluate(() => (window as unknown as { updateReady: (update: { version: string }) => void }).updateReady({ version: '0.2.0' }))
-  await expect(page.getByRole('status').filter({ hasText: 'Duskboard 0.2.0 is ready to install.' })).toBeVisible()
-  await restart.click()
-  expect(await page.evaluate(() => (window as unknown as { restarts: number }).restarts)).toBe(1)
+  await expect(page.getByText("This address shows Duskboard's website, not your board.")).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'All tasks' })).toHaveCount(0)
 })

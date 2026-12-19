@@ -5,6 +5,7 @@ import path from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerTools } from '../server/tools.js'
+import { movedTo } from './moved.js'
 import { linkedWorktree, localRepos, repoAt, roots } from './repos.js'
 import { localFile, localName, syncTodos } from './todo.js'
 
@@ -17,6 +18,10 @@ function connection() {
   if (process.env.DUSKBOARD_TOKEN) return { address: process.env.DUSKBOARD_SERVER, token: process.env.DUSKBOARD_TOKEN }
   try { const { server, token } = JSON.parse(readFileSync(saved, 'utf8')); return { address: server, token } } catch { return {} }
 }
+// Where a board that moved for good went (moved.js), until the desktop app saves its new address. A redirect followed
+// by fetch would leave the token behind, so calls go straight to the new address.
+const moves = new Map()
+const at = address => moves.get(address) ?? address
 // Codex and Claude Code start MCP servers in the session's folder. When inside a repo, default new tasks to it.
 const current = repoAt(process.cwd())
 const here = current?.id
@@ -31,7 +36,7 @@ let syncing = Promise.resolve()
 const syncTodo = () => syncing = syncing.then(async () => {
   const { address, token } = connection()
   if (!own || !address || !token) return ''
-  const { messages, failures, claims } = await syncTodos({ address, token }, [own])
+  const { messages, failures, claims } = await syncTodos({ address: at(address), token }, [own])
   return [...messages, ...failures, ...claims.map(claim => claim.message)].join(' ')
 })
 void syncTodo()
@@ -90,8 +95,15 @@ async function send(tool, args) {
   if (!address || !token) reply = { error: "Duskboard isn't connected on this computer. Ask the user to open the Duskboard " +
     'desktop app, then Settings → Manage AI assistants.' }
   else try {
-    const response = await fetch(new URL('/agent', address), { method: 'POST', signal: AbortSignal.timeout(10000),
+    const call = url => fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ tool, args }) })
+    const url = new URL('/agent', at(address))
+    let response = await call(url)
+    const to = movedTo(url, response)
+    if (to) {
+      moves.set(address, to)
+      response = await call(new URL('/agent', to))
+    }
     reply = response.status === 401 ? { error: "Duskboard refused this computer's token. Ask the user to connect again: " +
       'Settings → Manage AI assistants in the desktop app.' }
       : await response.json().catch(() => ({ error: `Duskboard's server answered ${response.status}.` }))

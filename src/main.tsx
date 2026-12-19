@@ -8,8 +8,8 @@ import { server } from './ui'
 import { HostedContext, HostedSignIn, openLink } from './Hosted'
 import { openConsent } from './Connect'
 
-// The desktop app and the server are the board only: no landing page or demo.
-const inAppRoute = () => !!window.duskboard || server || location.hash === '#app'
+// The server is the board only: no landing page or demo. So is the desktop app, which only shows a server's pages (start).
+const inAppRoute = () => server || location.hash === '#app'
 
 const messages: Record<number, string> = {
   400: 'Choose a name, and a password of at least 12 characters.', 401: 'Wrong name or password.', 403: 'Wrong setup code.',
@@ -83,6 +83,13 @@ async function start() {
       root.render(hosted ? <HostedSignIn emailEnabled={emailEnabled} /> : <SignIn setup={setup} />)
     }
     else root.render(<main className="sign-in">Can't reach the server. Reload to try again.</main>)
+    return
+  }
+  // In the desktop app, a page without the server mark is a website, such as the landing page at an address the board
+  // has moved away from. A board kept in this window instead would reach no other device, so the app follows the move.
+  if (window.duskboard) {
+    root.render(<main className="sign-in">This address shows Duskboard's website, not your board. Restart Duskboard to follow
+      your board to its new address.</main>)
     return
   }
   // The sample plan (src/seed.ts) is only in the seeded offline build, never in the shareable one.

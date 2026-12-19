@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, watchFile, writeFileSync
 import { assistantFiles, assistants } from './assistants.js'
 import path from 'node:path'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
+import { moved, movedTo } from './moved.js'
 import { localRepos } from './repos.js'
 import { claimBlock, localFile, planningFiles, syncTodos } from './todo.js'
 import { keepUpdated } from './updates.js'
@@ -26,7 +27,27 @@ ipcMain.handle('set-server', (e, address) => {
   server = url.origin
   save({ server })
   win.loadURL(server)
+  follow()
 })
+// A board that moved for good is followed there, and its new address replaces the old one, for the AI assistants too.
+// The sign-in belongs to the address, so the board asks for it once at the new one. An address set by DUSKBOARD_SERVER
+// is followed but not saved over.
+function relocate(to) {
+  if (!to || to === server) return
+  console.log(`Duskboard moved from ${server} to ${to}.`)
+  server = to
+  if (!process.env.DUSKBOARD_SERVER) {
+    try { save({ server }) } catch (error) { console.error('Could not save the new address:', error.message) }
+  }
+  stamp = ''
+  claims = []
+  if (win && !win.isDestroyed()) win.loadURL(server)
+}
+// Asked when the window opens an address: until it answers, the page there may be a website rather than the board.
+function follow() {
+  const from = server
+  if (from) moved(from).then(to => { if (server === from) relocate(to) }, () => { /* the board says when it can't be reached */ })
+}
 // How AI apps start the MCP server. From a checkout: Node, on electron/mcp.js. Installed: the app's own executable,
 // acting as Node, so Node needn't be installed, on the bundled mcp.mjs (electron/build.mjs), unpacked from app.asar
 // for other programs to read. An AppImage is mounted somewhere new each time it runs, so it is started through the
@@ -140,8 +161,11 @@ setInterval(async () => {
     const dirs = new Map()
     for (const [name, dir] of localRepos()) dirs.set(dir, [...dirs.get(dir) ?? [], name])
     const repos = [...dirs].map(([dir, names]) => ({ path: dir, names }))
-    const response = await fetch(new URL('/up', address), { signal: AbortSignal.timeout(10000), redirect: 'error',
+    const up = new URL('/up', address)
+    const response = await fetch(up, { signal: AbortSignal.timeout(10000), redirect: 'manual',
       headers: { cookie: `duskboard=${session.value}` } })
+    const to = movedTo(up, response)
+    if (to) { if (server === address) relocate(to); return }
     if (!response.ok) throw new Error(`Duskboard answered ${response.status}.`)
     const { version, planningFiles: mode } = await response.json()
     const today = dayKey()
@@ -218,5 +242,6 @@ app.whenReady().then(() => {
   watchFile(files.code, { persistent: false, interval: 2500 }, checkClaude)
   checkClaude()
   open()
+  follow()
   keepUpdated(() => win, () => { quitting = true })
 })

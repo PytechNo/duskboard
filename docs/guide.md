@@ -39,6 +39,11 @@ Duskboard is ready** with a **Reload** button instead.
 The desktop app is a window on your server's board. The first time, it asks for the board's address
 (`DUSKBOARD_SERVER`, when set, comes first), then signs in and stays signed in. Only one window runs at a time.
 
+When a board moves for good and its old address sends everything on to the new one, as a server's `DUSKBOARD_SITE`
+address does, the app follows. It saves the new address in place of the old one and asks you to sign in there once. The
+AI assistants on this computer follow too. The app never keeps a board of its own: at an address that shows a website
+rather than a board, it says so instead.
+
 To hand a task to another app, drag the file icon on its card (it appears on hover) or in the task editor. It drops as
 a Markdown file named after the task, with its project, status, priority, date, repos and their folders on this
 computer, notes, checklist and id, so an AI chat can read it and update the task through the MCP tools. A drop in a file
