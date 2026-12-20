@@ -150,6 +150,19 @@ export function newTask(project: string): Task {
   return { id: uid(), title: '', project, status: 'To do', priority: 'Medium', date: '', dateKind: 'Deadline', completed: '', notes: '', items: [], repos: [] }
 }
 
+// A new profile's first project. Every profile needs one, so a new profile starts with an Inbox, like a new board.
+export const inboxFor = (profile: string): Project => ({ id: uid(), name: 'Inbox', icon: 'folder', color: 'purple', profile })
+
+// A project, with its tasks, in another profile. A profile it leaves without any project gets an empty Inbox, as a new
+// profile starts with. The caller checks that the name is free there.
+export function moveProject(plan: Plan, id: string, profile: string): { plan: Plan; inbox?: Project } {
+  const current = plan.projects.find(p => p.id === id)
+  if (!current || current.profile === profile) return { plan }
+  const inbox = plan.projects.some(p => p.id !== id && p.profile === current.profile) ? undefined : inboxFor(current.profile)
+  const projects = plan.projects.map(p => p === current ? { ...p, profile } : p)
+  return { plan: { ...plan, projects: inbox ? [...projects, inbox] : projects }, inbox }
+}
+
 export const storageKey = 'workplan.v1'
 // A new board: also what the server starts from before anything is saved.
 export const blankPlan: Plan = {
@@ -226,9 +239,12 @@ export type TaskFields = Partial<Pick<Task, 'title' | 'project' | 'status' | 'pr
 export type AgentRequest = { tool: string; args: TaskFields & { id?: string; name?: string; profile?: string } & Partial<Pick<Project, 'icon' | 'color'>> }
 
 // Actions sent by AI assistants through electron/mcp.js. The result is validated like an imported backup.
-// They reach every profile; profile is the one open in the app, used when a name or default is ambiguous.
-export function applyAgent(plan: Plan, { tool, args }: AgentRequest, today: string, profile = plan.profiles[0].id):
+// They reach every profile; defaultProfile is the token's, used when a name or default is ambiguous. add-token saves
+// it as typed, so it may be the profile's name (Work) as well as its id. One that no longer exists means the first.
+export function applyAgent(plan: Plan, { tool, args }: AgentRequest, today: string, defaultProfile?: string):
   { plan?: Plan; message?: string; result: unknown } {
+  const profile = (plan.profiles.find(f => f.id === defaultProfile)
+    ?? plan.profiles.find(f => defaultProfile !== undefined && normalize(f.name) === normalize(defaultProfile)) ?? plan.profiles[0]).id
   const project = (key: string) => {
     const found = plan.projects.filter(p => p.id === key || normalize(p.name) === normalize(key))
     const pick = found.length > 1 ? found.find(p => p.profile === profile) : found[0]
@@ -259,12 +275,18 @@ export function applyAgent(plan: Plan, { tool, args }: AgentRequest, today: stri
     try { return parsePlan(JSON.stringify({ ...plan, tasks })) }
     catch { throw new Error('Invalid task: it needs a title, dates must be YYYY-MM-DD or empty, and repos must be ids such as github.com/owner/name.') }
   }
+  const findProfile = (key: string) => {
+    const found = plan.profiles.find(f => f.id === key || normalize(f.name) === normalize(key))
+    if (!found) throw new Error(`No profile "${key}". Profiles: ${plan.profiles.map(f => f.name).join(', ')}`)
+    return found
+  }
   // Names are how AIs find a project, so like the app's project editor, a profile can't have two with the same name.
-  const projectName = (inProfile: string, except?: string) => {
-    const name = args.name?.trim() ?? ''
+  const projectName = (inProfile: Profile, except?: string, given = args.name) => {
+    const name = given?.trim() ?? ''
     if (!name || name.length > 50) throw new Error('A project name needs 1 to 50 characters.')
-    if (plan.projects.some(p => p.id !== except && p.profile === inProfile && normalize(p.name) === normalize(name)))
-      throw new Error(`This profile already has a project named "${name}".`)
+    if (plan.projects.some(p => p.id !== except && p.profile === inProfile.id && normalize(p.name) === normalize(name)))
+      throw new Error(`The ${inProfile.name} profile already has a project named "${name}".` +
+        (args.profile && args.name === undefined ? ' Give this one another name too, with name.' : ''))
     return name
   }
   // The icon and color given, checked against the app's lists, else the project's own.
@@ -302,19 +324,33 @@ export function applyAgent(plan: Plan, { tool, args }: AgentRequest, today: stri
     }
     // Without an icon or color, new projects get the app's defaults.
     case 'create_project': {
-      const home = args.profile
-        ? plan.profiles.find(f => f.id === args.profile || normalize(f.name) === normalize(args.profile!))
-        : plan.profiles.find(f => f.id === profile) ?? plan.profiles[0]
-      if (!home) throw new Error(`No profile "${args.profile}". Profiles: ${plan.profiles.map(f => f.name).join(', ')}`)
-      const created: Project = { id: uid(), name: projectName(home.id), ...look({ icon: 'folder', color: 'purple' }), profile: home.id }
+      const home = args.profile ? findProfile(args.profile) : plan.profiles.find(f => f.id === profile)!
+      const created: Project = { id: uid(), name: projectName(home), ...look({ icon: 'folder', color: 'purple' }), profile: home.id }
       return { plan: parsePlan(JSON.stringify({ ...plan, projects: [...plan.projects, created] })), message: 'Project created by AI',
         result: { project: shown(created) } }
     }
+    // Moving a project takes its tasks along. The token's profile is only a default, so any project can move anywhere.
     case 'update_project': {
       const current = plan.projects.find(p => p.id === project(args.project ?? ''))!
-      const updated = { ...current, ...look(current), name: args.name === undefined ? current.name : projectName(current.profile, current.id) }
-      return { plan: parsePlan(JSON.stringify({ ...plan, projects: plan.projects.map(p => p === current ? updated : p) })),
-        message: updated.name === current.name ? 'Project updated by AI' : 'Project renamed by AI', result: { project: shown(updated) } }
+      const from = plan.profiles.find(f => f.id === current.profile)!
+      const to = args.profile ? findProfile(args.profile) : from
+      const name = args.name === undefined && to === from ? current.name : projectName(to, current.id, args.name ?? current.name)
+      const updated = { ...current, ...look(current), name }
+      const moved = moveProject({ ...plan, projects: plan.projects.map(p => p === current ? updated : p) }, current.id, to.id)
+      return { plan: parsePlan(JSON.stringify(moved.plan)),
+        message: to !== from ? 'Project moved by AI' : name !== current.name ? 'Project renamed by AI' : 'Project updated by AI',
+        result: { project: shown({ ...updated, profile: to.id }),
+          ...(moved.inbox && { note: `${from.name} had no other project, so it now has an empty Inbox: every profile needs one.` }) } }
+    }
+    // Like a new profile in the app, it starts with an Inbox project, since every profile needs one.
+    case 'create_profile': {
+      const name = args.name?.trim() ?? ''
+      if (!name || name.length > 40) throw new Error('A profile name needs 1 to 40 characters.')
+      if (plan.profiles.some(f => normalize(f.name) === normalize(name))) throw new Error(`There is already a profile named "${name}".`)
+      const created: Profile = { id: uid(), name }
+      const inbox = inboxFor(created.id)
+      return { plan: parsePlan(JSON.stringify({ ...plan, profiles: [...plan.profiles, created], projects: [...plan.projects, inbox] })),
+        message: 'Profile created by AI', result: { profile: created, project: { id: inbox.id, name: inbox.name, profile: name } } }
     }
     default: throw new Error('Unknown action: ' + tool)
   }

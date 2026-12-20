@@ -146,7 +146,7 @@ test('the desktop app asks for the address once, and connects the AI assistants 
     expect(client.getInstructions()).toContain('working in the isolated-session repository')
     expect(client.getInstructions()).toContain(repos)
     expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual([
-      'create_project', 'create_task', 'delete_task', 'list_tasks', 'mark_synced', 'rename_repo',
+      'create_profile', 'create_project', 'create_task', 'delete_task', 'list_tasks', 'mark_synced', 'rename_repo',
       'repo_changes', 'update_project', 'update_task',
     ])
     expect((await client.callTool({ name: 'list_tasks', arguments: {} })).isError).toBeFalsy()
@@ -165,7 +165,7 @@ test('the desktop app asks for the address once, and connects the AI assistants 
     await panel.getByRole('button', { name: 'Restore local access' }).click()
     await expect(panel.getByText(/duplicate web tools hidden/)).toBeVisible()
     expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual(rules)
-    await expect.poll(async () => (await client.listTools()).tools.length, { timeout: 7000 }).toBe(9)
+    await expect.poll(async () => (await client.listTools()).tools.length, { timeout: 7000 }).toBe(10)
     expect((await client.callTool({ name: 'list_tasks', arguments: {} })).isError).toBeFalsy()
   } finally { await client.close() }
   // Simulate "claude mcp remove" while Duskboard is running.

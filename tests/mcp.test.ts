@@ -75,7 +75,7 @@ test('/mcp serves the board tools to an AI token, each tool says whether it read
   assert.match(client.getInstructions()!, /duskboard:start/)
   assert.match(client.getInstructions()!, /duskboard_web_repo_changes/)
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['create_project', 'create_task', 'delete_task', 'list_tasks',
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['create_profile', 'create_project', 'create_task', 'delete_task', 'list_tasks',
     'mark_synced', 'rename_repo', 'repo_changes', 'update_project', 'update_task'].map(name => 'duskboard_web_' + name))
   for (const tool of tools) {
     assert.ok(tool.title, tool.name)
@@ -84,6 +84,11 @@ test('/mcp serves the board tools to an AI token, each tool says whether it read
   }
   assert.deepEqual(tools.filter(tool => tool.annotations!.readOnlyHint).map(tool => tool.name).sort(), ['duskboard_web_list_tasks', 'duskboard_web_repo_changes'])
   assert.equal(tools.find(tool => tool.name === 'duskboard_web_delete_task')!.annotations!.destructiveHint, true)
+  // Making a profile only adds; moving a project changes what the user arranged.
+  assert.equal(tools.find(tool => tool.name === 'duskboard_web_create_profile')!.annotations!.destructiveHint, false)
+  const update = tools.find(tool => tool.name === 'duskboard_web_update_project')!
+  assert.equal(update.annotations!.destructiveHint, true)
+  assert.ok('profile' in update.inputSchema.properties!)
 
   await client.callTool({ name: 'duskboard_web_create_project', arguments: { name: 'Remote' } })
   const created = text(await client.callTool({ name: 'duskboard_web_create_task', arguments: { title: 'From the phone', repos: ['github.com/o/r'] } }))
@@ -93,8 +98,26 @@ test('/mcp serves the board tools to an AI token, each tool says whether it read
   assert.equal(listed.repositories, undefined)
   const failed = await client.callTool({ name: 'duskboard_web_update_task', arguments: { id: 'missing', title: 'x' } })
   assert.equal(failed.isError, true)
+
+  // A new profile, with its Inbox, and a project moved into it with its tasks.
+  const profile = text(await client.callTool({ name: 'duskboard_web_create_profile', arguments: { name: 'Personal' } }))
+  assert.deepEqual([profile.profile.name, profile.project.name, profile.project.profile], ['Personal', 'Inbox', 'Personal'])
+  await client.callTool({ name: 'duskboard_web_create_task', arguments: { title: 'Remote work', project: 'Remote' } })
+  const moved = text(await client.callTool({ name: 'duskboard_web_update_project', arguments: { project: 'Remote', profile: 'Personal' } }))
+  assert.equal(moved.project.profile, 'Personal')
+  const after = text(await client.callTool({ name: 'duskboard_web_list_tasks', arguments: { project: moved.project.id } }))
+  assert.deepEqual(after.projects.filter((p: { profile: string }) => p.profile === 'Personal').map((p: { name: string }) => p.name), ['Remote', 'Inbox'])
+  assert.deepEqual(after.tasks.map((task: { title: string }) => task.title), ['Remote work'])
+  const taken = await client.callTool({ name: 'duskboard_web_create_profile', arguments: { name: 'personal' } })
+  assert.equal(taken.isError, true)
+  assert.match((taken.content as { text: string }[])[0].text, /already a profile named/)
   // The desktop app's route answers as before.
-  assert.equal((await (await post('/agent', { tool: 'list_tasks' }, { authorization: 'Bearer ' + cli('add-token', 'tester') })).json()).value.tasks.length, 1)
+  assert.equal((await (await post('/agent', { tool: 'list_tasks' }, { authorization: 'Bearer ' + cli('add-token', 'tester') })).json()).value.tasks.length, 2)
+  // A token made for a profile by its name puts new tasks there, as one made with its id does.
+  const forProfile = async (profile: string) => (await (await post('/agent', { tool: 'create_task', args: { title: 'For ' + profile } },
+    { authorization: 'Bearer ' + cli('add-token', 'tester', profile) })).json()).value.task.project
+  assert.equal(await forProfile('Personal'), moved.project.id)
+  assert.equal(await forProfile(profile.profile.id), moved.project.id)
 })
 
 test('apps sign in with OAuth: registration, the page asking the person, PKCE, refresh and revocation', async t => {

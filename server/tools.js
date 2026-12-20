@@ -35,6 +35,7 @@ export function registerTools(server, send, { here, prefix = '' } = {}) {
       .describe('Checklist; replaces the existing one'),
   }
   const look = { icon: z.enum(icons).optional(), color: z.enum(colors).optional() }
+  const profile = z.string().describe('Profile name or id, such as Work or Personal')
 
   register('list_tasks', {
     title: 'List tasks',
@@ -72,16 +73,26 @@ export function registerTools(server, send, { here, prefix = '' } = {}) {
     title: 'Create project',
     description: "Create a Duskboard project in a profile, by default the token's. Without an icon or color it gets the app's " +
       'defaults, folder and purple.',
-    inputSchema: { name: z.string(), profile: z.string().optional().describe('Profile name or id, such as Work or Personal'), ...look },
+    inputSchema: { name: z.string(), profile: profile.optional(), ...look },
     annotations: adds,
   })
 
   register('update_project', {
     title: 'Update project',
-    description: 'Rename a Duskboard project or change its icon or color. Only the fields given change. ' +
-      'Names are unique within a profile.',
-    inputSchema: { project, name: z.string().optional().describe('The new name'), ...look },
+    description: 'Rename a Duskboard project, change its icon or color, or move it to another profile with all its tasks. ' +
+      'Only the fields given change. Names are unique within a profile. A profile left without projects gets an empty ' +
+      'Inbox, since every profile needs one.',
+    inputSchema: { project, name: z.string().optional().describe('The new name'),
+      profile: profile.optional().describe('Profile name or id to move the project to, such as Work or Personal'), ...look },
     annotations: { ...overwrites, idempotentHint: true },
+  })
+
+  register('create_profile', {
+    title: 'Create profile',
+    description: 'Create a Duskboard profile: a separate board, such as Work or Personal, with its own projects. Like a ' +
+      `new profile in the app, it starts with an Inbox project. Move projects into it with ${prefix}update_project.`,
+    inputSchema: { name: z.string().describe('A name no other profile has') },
+    annotations: adds,
   })
 
   register('repo_changes', {

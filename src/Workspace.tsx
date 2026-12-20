@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { HostedContext, workspaceHeaders } from './Hosted'
 import { Download, FolderGit2, PanelLeft, Pencil, Plus, RefreshCw, SearchX, X } from 'lucide-react'
 import {
-  applyDiff, assignGroup, dayKey, groups, mergeChecklist, newTask, noFilters, offset, onBoard, orders, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus,
+  applyDiff, assignGroup, dayKey, groups, inboxFor, mergeChecklist, moveProject, newTask, noFilters, offset, onBoard, orders, parsePlan, planDiff, profileBoard, scopes, sectionsFor, setStatus,
   storageKey, uid, visibleTasks, type Filters, type Group, type Order, type Plan, type PlanDiff, type Profile, type Project, type Scope, type Task, type View,
 } from './model'
 import { ProfileEditor, ProjectEditor, Settings, TaskEditor, exportPlan } from './Editors'
@@ -193,12 +193,22 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   }
   const editProject = (p?: Project, onNew?: (id: string) => void) =>
     setProjectEditor({ project: p ?? { id: uid(), name: '', icon: 'folder', color: 'purple', profile: profile.id }, select: onNew })
-  const saveProject = (p: Project) => {
-    const existing = plan.projects.some(prev => prev.id === p.id)
-    const projects = existing ? plan.projects.map(prev => prev.id === p.id ? p : prev) : [...plan.projects, p]
-    commit({ ...plan, projects })
+  // A project moved to another profile takes its tasks along, and leaves this board. created: a profile made in the
+  // project editor, which starts with this project.
+  const saveProject = (p: Project, created?: Profile) => {
+    const previous = plan.projects.find(prev => prev.id === p.id)
+    const profiles = created ? [...plan.profiles, created] : plan.profiles
+    const edited = { ...plan, profiles, projects: previous
+      ? plan.projects.map(prev => prev === previous ? { ...p, profile: previous.profile } : prev) : [...plan.projects, p] }
+    const moved = !!previous && previous.profile !== p.profile
+    commit(moveProject(edited, p.id, p.profile).plan,
+      moved ? `Moved to ${profiles.find(f => f.id === p.profile)?.name}` : undefined)
+    if (moved) {
+      if (scope === p.id) select('All tasks')
+      setFilters(f => ({ ...f, project: f.project.filter(k => k !== p.id) }))
+    }
     if (projectEditor?.select) projectEditor.select(p.id)
-    else if (!existing) select(p.id)
+    else if (!previous) select(p.id)
     setProjectEditor(undefined)
   }
   const switchProfile = (id: string) => {
@@ -210,8 +220,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   const saveProfile = (f: Profile) => {
     if (plan.profiles.some(prev => prev.id === f.id)) commit({ ...plan, profiles: plan.profiles.map(prev => prev.id === f.id ? f : prev) })
     else {
-      commit({ ...plan, profiles: [...plan.profiles, f],
-        projects: [...plan.projects, { id: uid(), name: 'Inbox', icon: 'folder', color: 'purple', profile: f.id }] })
+      commit({ ...plan, profiles: [...plan.profiles, f], projects: [...plan.projects, inboxFor(f.id)] })
       switchProfile(f.id)
     }
     setProfileEditor(undefined)

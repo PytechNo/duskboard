@@ -289,6 +289,22 @@ test('AI assistants change tasks through the server, live on the board and with 
   expect((await call('create_project', { name: 'backyard' })).text).toMatch(/already has a project named/)
   await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByRole('button', { name: 'Edit Garden' })).toBeAttached()
+
+  // A profile made by AI starts with an Inbox. A project moved into it takes its tasks and leaves this profile's board at
+  // once, and Undo brings it back.
+  const made = JSON.parse((await call('create_profile', { name: 'Personal' })).text)
+  expect([made.profile.name, made.project.name]).toEqual(['Personal', 'Inbox'])
+  await expect(page.locator('.toast')).toContainText('Profile created by AI')
+  expect((await call('create_profile', { name: 'personal' })).text).toMatch(/already a profile named/)
+  await call('create_task', { title: 'Water the plants', project: garden.id })
+  await expect(page.getByRole('article').filter({ hasText: 'Water the plants' })).toBeVisible()
+  expect(JSON.parse((await call('update_project', { project: garden.id, profile: 'Personal' })).text).project.profile).toBe('Personal')
+  await expect(page.locator('.toast')).toContainText('Project moved by AI')
+  await expect(page.getByRole('button', { name: 'Edit Garden' })).toHaveCount(0)
+  await expect(page.getByRole('article').filter({ hasText: 'Water the plants' })).toHaveCount(0)
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('button', { name: 'Edit Garden' })).toBeAttached()
+  await expect(page.getByRole('article').filter({ hasText: 'Water the plants' })).toBeVisible()
   await client.close()
 })
 

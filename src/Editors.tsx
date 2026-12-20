@@ -3,7 +3,7 @@ import { HostedContext, WorkspaceSettings, workspaceHeaders } from './Hosted'
 import { Assistants } from './Assistants'
 import { Check, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react'
 import { Choice, DatePicker, DragOut, GroupLabel, Modal, PriorityLabel, projectIcons, server, StatusIcon } from './ui'
-import { colors, dayKey, icons, parsePlan, priorities, setStatus, statuses, validRepo, type Plan, type Profile, type Project, type Task } from './model'
+import { colors, dayKey, icons, parsePlan, priorities, setStatus, statuses, uid, validRepo, type Plan, type Profile, type Project, type Task } from './model'
 
 export function TaskEditor({ initial, projects, today, existing, close, save, remove, addProject, preview }: {
   initial: Task; projects: Project[]; today: string; existing: boolean
@@ -99,24 +99,43 @@ export function TaskEditor({ initial, projects, today, existing, close, save, re
   </Modal>
 }
 
+// created: a profile made from this editor, saved with the project as its first project.
 export function ProjectEditor({ initial, plan, close, save, remove }: {
-  initial: Project; plan: Plan; close: () => void; save: (p: Project) => void; remove: () => void
+  initial: Project; plan: Plan; close: () => void; save: (p: Project, created?: Profile) => void; remove: () => void
 }) {
   const [project, setProject] = useState(initial)
+  const [created, setCreated] = useState<Profile>()
+  const [newProfile, setNewProfile] = useState<Profile>()
   const existing = plan.projects.some(p => p.id === initial.id)
+  const profiles = created ? [...plan.profiles, created] : plan.profiles
+  const from = plan.profiles.find(f => f.id === initial.profile)
+  const to = profiles.find(f => f.id === project.profile)
+  const moving = project.profile !== initial.profile
+  // Every profile needs a project: one this project leaves empty gets an Inbox, as a new profile starts with.
+  const leavesEmpty = moving && !plan.projects.some(p => p.id !== initial.id && p.profile === initial.profile)
   const canRemove = plan.projects.filter(p => p.profile === initial.profile).length > 1 && plan.tasks.every(t => t.project !== initial.id)
   const duplicate = plan.projects.some(p => p.id !== project.id && p.profile === project.profile &&
     p.name.toLowerCase() === project.name.trim().toLowerCase())
   return <Modal title={existing ? 'Edit project' : 'New project'} close={close} className="small-dialog">
     <form onSubmit={e => {
       e.preventDefault()
-      if (project.name.trim() && !duplicate) save({ ...project, name: project.name.trim() })
+      if (project.name.trim() && !duplicate) save({ ...project, name: project.name.trim() }, created?.id === project.profile ? created : undefined)
     }}>
       <div className="dialog-body">
         <label className="field">Project name
           <input autoFocus value={project.name} required placeholder="Project name" maxLength={50} onChange={e => setProject({ ...project, name: e.target.value })} />
         </label>
-        {duplicate && <div className="danger">This project name is already in use.</div>}
+        {duplicate && <div className="danger">{moving ? `${to?.name} already has a project named “${project.name.trim()}”. Rename this one to move it there.`
+          : 'This project name is already in use.'}</div>}
+        {existing && <div className="field">
+          <div className="field-label">Profile
+            <button className="text-btn" type="button" aria-label="New profile" onClick={() => setNewProfile({ id: uid(), name: '' })}><Plus size={14} /> New</button>
+          </div>
+          <Choice label="Profile" options={profiles.map(f => f.id)} value={project.profile}
+            render={id => <span className="trim">{profiles.find(f => f.id === id)?.name}</span>}
+            onChange={profile => setProject({ ...project, profile })} />
+          {moving && <p>Its tasks move with it to {to?.name}.{leavesEmpty && ` ${from?.name} keeps an empty Inbox project, since every profile needs one.`}</p>}
+        </div>}
         <div className="field">Color
           <div className="swatches">
             {colors.map(color => <button type="button" key={color} aria-label={color} aria-pressed={color === project.color}
@@ -141,11 +160,18 @@ export function ProjectEditor({ initial, plan, close, save, remove }: {
         <button className="btn primary" disabled={!project.name.trim() || duplicate}>{existing ? 'Save changes' : 'Create project'}</button>
       </footer>
     </form>
+    {newProfile && <ProfileEditor initial={newProfile} plan={{ ...plan, profiles }} first={project.name.trim() || initial.name}
+      close={() => setNewProfile(undefined)} remove={() => undefined} save={f => {
+        setCreated(f)
+        setProject(p => ({ ...p, profile: f.id }))
+        setNewProfile(undefined)
+      }} />}
   </Modal>
 }
 
-export function ProfileEditor({ initial, plan, close, save, remove }: {
-  initial: Profile; plan: Plan; close: () => void; save: (p: Profile) => void; remove: () => void
+// first: the project a profile made from the project editor starts with, in place of an Inbox.
+export function ProfileEditor({ initial, plan, close, save, remove, first }: {
+  initial: Profile; plan: Plan; close: () => void; save: (p: Profile) => void; remove: () => void; first?: string
 }) {
   const [name, setName] = useState(initial.name)
   const existing = plan.profiles.some(f => f.id === initial.id)
@@ -162,7 +188,8 @@ export function ProfileEditor({ initial, plan, close, save, remove }: {
           <input autoFocus value={name} required placeholder="Work, Personal…" maxLength={40} onChange={e => setName(e.target.value)} />
         </label>
         {duplicate && <div className="danger">This profile name is already in use.</div>}
-        {!existing && <p>Each profile is a separate board with its own projects. It starts with an Inbox project.</p>}
+        {!existing && <p>Each profile is a separate board with its own projects. {first
+          ? `It starts with ${first}, once you save the project.` : 'It starts with an Inbox project.'}</p>}
       </div>
       <footer className="dialog-actions">
         {existing && <span title={canRemove ? 'Delete profile' : 'Keep at least one profile. Move or remove this profile’s tasks first.'}>

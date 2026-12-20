@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  applyAgent, applyDiff, assignGroup, carriedOver, inScope, monthGrid, moveTask, newTask, noFilters, offset, onBoard, overdue, parsePlan, planDiff, profileBoard,
-  renameRepo, repoId, reposFromNotes, sectionsFor, setStatus, taskChanges, taskFileName, taskMarkdown, visibleTasks, type Plan, type Project, type Task,
+  applyAgent, applyDiff, assignGroup, carriedOver, inboxFor, inScope, monthGrid, moveProject, moveTask, newTask, noFilters, offset, onBoard, overdue, parsePlan,
+  planDiff, profileBoard, renameRepo, repoId, reposFromNotes, sectionsFor, setStatus, taskChanges, taskFileName, taskMarkdown, visibleTasks,
+  type Plan, type Profile, type Project, type Task,
 } from '../src/model'
 import { initialPlan } from '../src/seed'
 
@@ -136,6 +137,79 @@ test('AI actions create and rename projects, each name once per profile', () => 
   assert.throws(() => act(initialPlan, 'update_project', { project: 'Nope', name: 'x' }), /No project "Nope"/)
 })
 
+test('AI actions create profiles and move projects between them, with their tasks', () => {
+  type Result = { profile: Profile; project: { id: string; name: string; profile: string }; note?: string }
+  const act = (plan: Plan, tool: string, args: object, profile?: string) => {
+    const out = applyAgent(plan, { tool, args }, today, profile)
+    return { ...out, result: out.result as Result }
+  }
+  // A new profile starts with an Inbox project, as in the app.
+  const created = act(initialPlan, 'create_profile', { name: ' Personal ' })
+  const personal = created.plan!.profiles.at(-1)!
+  const inbox = created.plan!.projects.at(-1)!
+  assert.equal(personal.name, 'Personal')
+  assert.deepEqual({ ...inbox, id: '' }, { id: '', name: 'Inbox', icon: 'folder', color: 'purple', profile: personal.id })
+  assert.deepEqual(created.result, { profile: personal, project: { id: inbox.id, name: 'Inbox', profile: 'Personal' } })
+  assert.equal(created.message, 'Profile created by AI')
+  assert.deepEqual(created.plan!.tasks, tasks)
+  assert.throws(() => act(created.plan!, 'create_profile', { name: 'PERSONAL' }), /already a profile named "PERSONAL"/)
+  assert.throws(() => act(initialPlan, 'create_profile', { name: ' ' }), /1 to 40 characters/)
+  assert.throws(() => act(initialPlan, 'create_profile', { name: 'x'.repeat(41) }), /1 to 40 characters/)
+
+  // A project moves by the profile's name or id, and its tasks go with it.
+  const voip = projects.find(p => p.name === 'VoIP')!
+  const moved = act(created.plan!, 'update_project', { project: 'VoIP', profile: 'personal' })
+  assert.equal(moved.message, 'Project moved by AI')
+  assert.deepEqual(moved.result, { project: { id: voip.id, name: 'VoIP', profile: 'Personal' } })
+  assert.deepEqual(moved.plan!.tasks, tasks)
+  assert.deepEqual(profileBoard(moved.plan!, personal.id).projects.map(p => p.name), ['VoIP', 'Inbox'])
+  assert.deepEqual(profileBoard(moved.plan!, personal.id).tasks.map(t => t.id), tasks.filter(t => t.project === voip.id).map(t => t.id))
+  assert.deepEqual(act(created.plan!, 'update_project', { project: voip.id, profile: personal.id }).plan, moved.plan)
+  // Only the fields given change: icon, color and name stay, or change in the same call.
+  const renamed = act(created.plan!, 'update_project', { project: 'VoIP', profile: 'Personal', name: 'Phones', color: 'green' })
+  assert.deepEqual(renamed.plan!.projects.find(p => p.id === voip.id), { ...voip, name: 'Phones', color: 'green', profile: personal.id })
+  assert.equal(renamed.message, 'Project moved by AI')
+  // Its own profile: nothing moves.
+  assert.deepEqual(act(created.plan!, 'update_project', { project: 'VoIP', profile: 'Work' }).plan!.projects, created.plan!.projects)
+
+  // A profile can't have two projects with the same name: a move into one is refused unless it renames the project too.
+  assert.throws(() => act(moved.plan!, 'update_project', { project: 'Inbox', profile: 'Work', name: 'harbor erp' }),
+    /The Work profile already has a project named "harbor erp"\.$/)
+  const clash = { ...created.plan!, projects: created.plan!.projects.map(p => p === inbox ? { ...p, name: 'VoIP' } : p) }
+  assert.throws(() => act(clash, 'update_project', { project: voip.id, profile: 'Personal' }),
+    /The Personal profile already has a project named "VoIP"\. Give this one another name too, with name\./)
+  assert.equal(act(clash, 'update_project', { project: voip.id, profile: 'Personal', name: 'Phones' }).message, 'Project moved by AI')
+  assert.throws(() => act(created.plan!, 'update_project', { project: 'VoIP', profile: 'Nope' }), /No profile "Nope"\. Profiles: Work, Personal/)
+
+  // Every profile needs a project: the last one moved out leaves an empty Inbox behind, which the AI is told about.
+  const back = act(moved.plan!, 'update_project', { project: 'Inbox', profile: 'Work' })
+  const emptied = act(back.plan!, 'update_project', { project: 'VoIP', profile: 'Work', name: 'Phones' })
+  const left = emptied.plan!.projects.filter(p => p.profile === personal.id)
+  assert.deepEqual(left.map(p => ({ ...p, id: '' })), [{ id: '', name: 'Inbox', icon: 'folder', color: 'purple', profile: personal.id }])
+  assert.equal(emptied.result.note, 'Personal had no other project, so it now has an empty Inbox: every profile needs one.')
+  assert.equal(back.result.note, undefined)
+  // Undo is the change's reverse, Inbox and all.
+  assert.deepEqual(applyDiff(emptied.plan!, planDiff(emptied.plan!, back.plan!)), back.plan)
+
+  // A token made for one profile reaches every profile: its profile is only the default, so it can move any project.
+  assert.equal(act(created.plan!, 'update_project', { project: 'Harbor ERP', profile: 'Personal' }, personal.id).message, 'Project moved by AI')
+  assert.equal(act(created.plan!, 'create_profile', { name: 'Side' }, personal.id).plan!.profiles.length, 3)
+})
+
+test('a project moved by hand takes its tasks, and leaves an Inbox in a profile it empties', () => {
+  const plan = { ...initialPlan, profiles: [...initialPlan.profiles, { id: 'home', name: 'Home' }],
+    projects: [...projects, { id: 'house', name: 'House', icon: 'home' as const, color: 'teal' as const, profile: 'home' }] }
+  assert.equal(moveProject(plan, 'erp', 'work').plan, plan)
+  const there = moveProject(plan, 'erp', 'home')
+  assert.equal(there.inbox, undefined)
+  assert.deepEqual(there.plan.projects.find(p => p.id === 'erp')!.profile, 'home')
+  assert.deepEqual(parsePlan(JSON.stringify(there.plan)), there.plan)
+  const emptied = moveProject(plan, 'house', 'work')
+  assert.deepEqual(emptied.plan.projects.filter(p => p.profile === 'home'), [emptied.inbox])
+  assert.deepEqual(parsePlan(JSON.stringify(emptied.plan)), emptied.plan)
+  assert.equal(inboxFor('home').name, 'Inbox')
+})
+
 test('boards keep finished tasks for two weeks', () => {
   const done = (days: number) => setStatus(planned, 'Done', offset(today, -days))
   assert.equal(onBoard(planned, today), true)
@@ -236,8 +310,13 @@ test('profiles split the board, and AI actions reach every profile', () => {
   assert.equal(create({ repos: ['my-shop'] }, 'work'), 'side')
   assert.equal(create({}, 'home'), 'side')
   assert.equal(create({}, 'work'), projects[0].id)
+  // add-token saves the profile as typed: its name works as well as its id, and one that's gone means the first.
+  assert.equal(create({}, 'Personal'), 'side')
+  assert.equal(create({}, 'personal'), 'side')
+  assert.equal(create({}, 'Gone'), projects[0].id)
   // Two profiles have a "Harbor ERP" project: the open profile's wins.
   assert.equal(create({ project: 'Harbor ERP' }, 'home'), 'side')
+  assert.equal(create({ project: 'Harbor ERP' }, 'Personal'), 'side')
   assert.equal(create({ project: 'Harbor ERP' }, 'work'), 'erp')
   const listed = applyAgent(plan, { tool: 'list_tasks', args: {} }, today).result as { projects: { id: string; profile: string }[] }
   assert.equal(listed.projects.find(p => p.id === 'side')!.profile, 'Personal')

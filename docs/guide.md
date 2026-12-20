@@ -8,6 +8,10 @@ How the board works day to day. To install it, see the [README](../README.md).
 - **Profiles** are separate boards, such as Work and Personal, each with its own projects. Switch, rename or add them
   from the menu at the top of the sidebar. A new profile starts with an Inbox project. A profile can be deleted once its
   projects have no tasks. AI assistants see every profile.
+- To move a project to another profile, with all its tasks, edit it (the **…** by its name in the sidebar, or the
+  pencil by its title) and choose its **Profile**. **+ New** there makes a profile that starts with that project. A
+  profile can't have two projects with the same name, so rename one to move it into a profile that has its name. A
+  profile left without projects keeps an empty Inbox, since every profile needs one.
 - Click **New task** or press **N**. Click a task title to edit its project, priority, notes, date and checklist. Use
   the **+** by Projects to add a project.
 - Drag cards between columns, or use the **…** menu to change status. **Group by** changes what dragging does: moving a
@@ -63,7 +67,8 @@ on the web and the phone. Those apps sign in with OAuth: the app sends you to yo
 **Allow**, and the app gets access tokens that open `/mcp` only. They last an hour and the app renews them, for as long
 as it is used at least every 90 days. The app can't reach your files, so results don't list local folders, and it
 doesn't sync planning blocks. A new password disconnects every app. Each tool is marked as only reading
-(**list_tasks**, **repo_changes**), only adding (**create_task**, **create_project**, **mark_synced**), or able to
+(**list_tasks**, **repo_changes**), only adding (**create_task**, **create_project**, **create_profile**,
+**mark_synced**), or able to
 change or remove what you wrote (the others), so the app can ask you before those.
 
 **Manage AI assistants**, in the desktop app's Settings, saves the board's address and a shared token in the app's folder
@@ -96,7 +101,9 @@ For an invalid settings warning, fix the file in the app and reopen the panel. T
 and cannot see your Claude account's connectors.
 
 The following are the local tool names. Over HTTP each name starts with `duskboard_web_`, for example
-`duskboard_web_list_tasks`. Refresh cached tool lists after upgrading the server.
+`duskboard_web_list_tasks`. Refresh cached tool lists after upgrading the server. Every token reaches every profile: a
+token made for one profile with `add-token <name> [profile]`, by the profile's name or id, only puts new tasks and
+projects there by default, so it can still create profiles and move any project.
 
 - **list_tasks**: projects (with their profile and the repos their tasks use) and unfinished tasks across every
   profile, optionally for one project or status.
@@ -108,8 +115,10 @@ The following are the local tool names. Over HTTP each name starts with `duskboa
 - **delete_task**: removes a task. Undo in the app brings it back.
 - **create_project**: name, plus optional profile (name or id, by default the token's), icon and color from the app's
   lists.
-- **update_project**: renames a project or changes its icon or color; only the fields given change. A profile can't
-  have two projects with the same name.
+- **update_project**: renames a project, changes its icon or color, or moves it with its tasks to another profile
+  (name or id); only the fields given change. A profile can't have two projects with the same name, so a move into a
+  profile that has the project's name needs a new name too. A profile left without projects gets an empty Inbox.
+- **create_profile**: name. Like a new profile in the app, it starts with an Inbox project.
 - **repo_changes**: the task changes a repository's files may not show yet, for one repo or all of them. Duskboard
   acknowledges changes after syncing the repo's block.
 - **mark_synced**: marks those changes as handled.

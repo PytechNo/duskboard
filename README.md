@@ -156,8 +156,8 @@ If you remove the local server outside Duskboard, cleanup runs while Duskboard i
 
 **By hand**, for another MCP client or a computer without the desktop app:
 
-1. Create a token: `docker compose exec duskboard node server/index.js add-token <name> [profile]`. The profile, such as
-   Work, is where its new tasks go by default.
+1. Create a token: `docker compose exec duskboard node server/index.js add-token <name> [profile]`. The profile's name
+   or id, such as Work, sets where its new tasks go by default. The token still reaches every profile.
 2. Get a checkout of this repo and run `npm ci` in it, as for the desktop app.
 3. Add the MCP server, for example to Claude Code:
 
