@@ -8,7 +8,8 @@ import {
 import { ProfileEditor, ProjectEditor, Settings, TaskEditor, exportPlan } from './Editors'
 import { Board, CalendarView, ListView, TaskContext } from './Views'
 import { Sidebar, SearchBox, Toolbar } from './Navigation'
-import { ProjectIcon, build, server, type PlanningClaim } from './ui'
+import { hasRepos, RepoActions, ReposPage, reposScope, useRepos } from './Repos'
+import { ProjectIcon, build, desktopError, server, type PlanningClaim } from './ui'
 
 // From the server, the board was loaded before the page started (main.tsx).
 function readStorage(initialPlan: Plan) {
@@ -20,6 +21,9 @@ function readStorage(initialPlan: Plan) {
     return { plan: initialPlan, error: true }
   }
 }
+
+// What the sidebar can open besides a project.
+const isPage = (scope: string) => scopes.includes(scope as Scope) || scope === reposScope && server && hasRepos()
 
 const mobileQuery = window.matchMedia('(max-width: 980px)')
 // The profile open in the app is a setting of this window, not part of the board.
@@ -58,7 +62,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   const [today, setToday] = useState(dayKey())
   const [restored] = useState(() => server && !preview ? takeView() : undefined)
   const [scope, setScope] = useState(() => restored?.scope &&
-    (scopes.includes(restored.scope as Scope) || initial.plan.projects.some(p => p.id === restored.scope)) ? restored.scope : 'All tasks')
+    (isPage(restored.scope) || initial.plan.projects.some(p => p.id === restored.scope)) ? restored.scope : 'All tasks')
   const [view, setView] = useState<View>(restored?.view ?? 'Board')
   const [group, setGroup] = useState<Group>(restored?.group ?? 'Status')
   const [order, setOrder] = useState<Order>(restored?.order ?? 'Manual')
@@ -92,8 +96,9 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     window.duskboard?.claimPlanningBlock?.(claim.path, claim.file).then(message => {
       setPlanningClaims(claims => claims.filter(c => c.path !== claim.path || c.file !== claim.file))
       setNotice({ message })
-    }, (error: Error) => setNotice({ message: error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }))
+    }, (error: Error) => setNotice({ message: desktopError(error) }))
   }
+  const repos = useRepos(server && !preview, message => setNotice({ message }))
   // The desktop app has downloaded a new version of itself: restarting installs it, and so does quitting.
   const [update, setUpdate] = useState<{ version: string }>()
   useEffect(() => window.duskboard?.onUpdateReady?.(setUpdate), [])
@@ -101,6 +106,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   const profile = plan.profiles.find(f => f.id === profileId) ?? plan.profiles[0]
   const board = profileBoard(plan, profile.id)
   const project = board.projects.find(p => p.id === scope)
+  const onRepos = repos.shown && scope === reposScope
   const visible = visibleTasks(board, scope, today, filters, search, order)
   const behind = [...new Set(visible.flatMap(t => t.repos))].filter(r => drift[r]).sort()
   const filtered = !!(search.trim() || filters.date || filters.project.length || filters.priority.length || filters.status.length)
@@ -128,7 +134,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
     shown.current = version
     latest.current = next
     setPlan(next)
-    setScope(s => scopes.includes(s as Scope) || next.projects.some(p => p.id === s) ? s : 'All tasks')
+    setScope(s => isPage(s) || next.projects.some(p => p.id === s) ? s : 'All tasks')
     if (message) setNotice({ message, undo })
   }
   // The server merges the change into its board. A change it refuses, or never gets, is undone here too.
@@ -342,7 +348,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
   return <div className="app">
     {sidebar && <>
       <button className="mobile-shade" onClick={() => setSidebar(false)} aria-label="Close navigation" />
-      <Sidebar plan={board} scope={scope} today={today} select={select} editProject={editProject}
+      <Sidebar plan={board} scope={scope} today={today} select={select} reposBehind={repos.shown ? repos.behind : undefined} editProject={editProject}
         profiles={plan.profiles} profile={profile} switchProfile={switchProfile} editProfile={f => setProfileEditor(f ?? { id: uid(), name: '' })}
         settings={() => setSettings(true)} toggle={() => setSidebar(false)} />
     </>}
@@ -362,12 +368,14 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
             {ready && <span className="update" role="status"><span className="sr-only">{ready.text}</span>
               <button className="update-btn" onClick={ready.act} aria-label={ready.label} title={ready.text + ' ' + ready.hint}>
                 {ready.icon}<span>{ready.label}</span></button></span>}
-            <SearchBox search={search} setSearch={setSearch} />
-            <button className="btn primary new-task" disabled={hosted?.readOnly} onClick={() => add()} title="New task (N)" aria-label="New task"><Plus size={18} /><span>New task</span></button>
+            {onRepos ? <RepoActions repos={repos} /> : <>
+              <SearchBox search={search} setSearch={setSearch} />
+              <button className="btn primary new-task" disabled={hosted?.readOnly} onClick={() => add()} title="New task (N)" aria-label="New task"><Plus size={18} /><span>New task</span></button>
+            </>}
           </div>
         </div>
-        <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
-          group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />
+        {!onRepos && <Toolbar view={view} changeView={setView} filters={filters} changeFilters={setFilters} projects={board.projects}
+          group={group} changeGroup={setGroup} order={order} changeOrder={setOrder} projectScope={!!project} />}
         {syncErrors.length > 0 && <p className="drift" role="status" title={syncErrors.join('\n')}>
           <FolderGit2 size={15} />Planning file sync needs attention. {syncErrors[0]}</p>}
         {planningClaims.map(claim => <p className="drift" role="status" key={claim.path + claim.file} title={claim.path}>
@@ -381,7 +389,7 @@ export function Workspace({ startingPlan, preview = false, version = 0 }: { star
       </header>
       <TaskContext.Provider value={{ projects: board.projects, tasks: plan.tasks, today, group, order, edit: setEditor,
         save, remove, duplicate, add, reorder: tasks => commit({ ...plan, tasks }, 'Task moved') }}>
-        {!visible.length && (filtered || view !== 'Calendar') ?
+        {onRepos ? <ReposPage repos={repos} tasks={plan.tasks} /> : !visible.length && (filtered || view !== 'Calendar') ?
           <div className="empty"><SearchX size={30} /><h2>{filtered ? 'No matching tasks' :
             scope === 'Upcoming' ? 'No upcoming tasks' : scope === 'Overdue' ? 'No overdue tasks' :
             scope === 'Today' ? 'No tasks scheduled for today' : 'No tasks here'}</h2>

@@ -5,9 +5,25 @@ import os from 'node:os'
 import path from 'node:path'
 import { repoId } from '../src/model.ts'
 
-// Folders whose subfolders are repositories: DUSKBOARD_REPOS, several joined like PATH, else Documents\GitHub.
-export const roots = () => (process.env.DUSKBOARD_REPOS || path.join(os.homedir(), 'Documents', 'GitHub'))
-  .split(path.delimiter).filter(Boolean)
+// Folders whose subfolders are repositories: DUSKBOARD_REPOS, several joined like PATH, else the ones chosen on the
+// desktop app's Repos page, else Documents\GitHub.
+let chosen = () => undefined
+export const chooseRoots = read => { chosen = read }
+export function roots() {
+  if (process.env.DUSKBOARD_REPOS) return process.env.DUSKBOARD_REPOS.split(path.delimiter).filter(Boolean)
+  const folders = chosen()
+  const usable = Array.isArray(folders) ? folders.filter(folder => typeof folder === 'string' && path.isAbsolute(folder)) : []
+  return usable.length ? usable : [path.join(os.homedir(), 'Documents', 'GitHub')]
+}
+
+// Git's own file, found in PATH. Started by name in a repository's folder, Windows would first run a git.exe the
+// repository itself holds. A Mac app opened from the Finder gets a PATH without Homebrew.
+export function gitPath() {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git'
+  return [...(process.env.PATH ?? '').split(path.delimiter).map(dir => dir.replace(/^"(.*)"$/, '$1')),
+    ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])]
+    .filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, name)).find(file => existsSync(file))
+}
 
 // A checkout's own Git folder, and the one holding its config. A .git file points to the checkout's own folder: a linked
 // worktree's names the main repository's in commondir, while a submodule's has no commondir and is a repository itself.
@@ -59,4 +75,11 @@ export function localRepos() {
     }
   }
   return found
+}
+
+// The same repositories, each folder once with every name tasks may give it.
+export function localClones() {
+  const dirs = new Map()
+  for (const [name, dir] of localRepos()) dirs.set(dir, [...dirs.get(dir) ?? [], name])
+  return [...dirs].map(([dir, names]) => ({ path: dir, names }))
 }

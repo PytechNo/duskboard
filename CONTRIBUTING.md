@@ -44,6 +44,7 @@ npm run test:browser  # Playwright: the board, landing page, server and desktop 
 | `src/*.tsx` | The web app, used by the browser, the server and the desktop app |
 | `server/` | The server: SQLite (`node:sqlite`), sign-in, live updates (SSE), the AI endpoint and backups |
 | `electron/main.js` | The desktop app: opens the server's page and syncs planning blocks in local repos |
+| `electron/git.js`, `src/clones.ts` | The Repos page's checks, updates and clones, and its rules for what is safe to update |
 | `electron/updates.js` | The installed desktop app updating itself from its download address |
 | `electron/mcp.js` | The MCP server that gives Claude Code and other AI assistants the board's tools |
 | `electron/build.mjs`, `electron-builder.cjs` | Bundling the desktop app's shell into `out/app`, and packing it into installers |

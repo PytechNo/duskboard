@@ -6,7 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerTools } from '../server/tools.js'
 import { movedTo } from './moved.js'
-import { linkedWorktree, localRepos, repoAt, roots } from './repos.js'
+import { chooseRoots, linkedWorktree, localRepos, repoAt, roots } from './repos.js'
 import { localFile, localName, syncTodos } from './todo.js'
 
 // The desktop app's Settings → Manage AI assistants saves the board's address and a token in its own folder.
@@ -18,6 +18,8 @@ function connection() {
   if (process.env.DUSKBOARD_TOKEN) return { address: process.env.DUSKBOARD_SERVER, token: process.env.DUSKBOARD_TOKEN }
   try { const { server, token } = JSON.parse(readFileSync(saved, 'utf8')); return { address: server, token } } catch { return {} }
 }
+// The folders chosen on the app's Repos page are saved there too.
+chooseRoots(() => { try { return JSON.parse(readFileSync(saved, 'utf8')).folders } catch { return undefined } })
 // Where a board that moved for good went (moved.js), until the desktop app saves its new address. A redirect followed
 // by fetch would leave the token behind, so calls go straight to the new address.
 const moves = new Map()

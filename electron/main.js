@@ -1,11 +1,13 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, readFileSync, statSync, watchFile, writeFileSync } from 'node:fs'
 import { assistantFiles, assistants } from './assistants.js'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { dayKey, taskFileName, taskMarkdown } from '../src/model.ts'
+import { cloneRepo, fetchRepos, repoStatuses, updateRepos } from './git.js'
 import { moved, movedTo } from './moved.js'
-import { localRepos } from './repos.js'
+import { chooseRoots, localClones, localRepos, roots } from './repos.js'
 import { claimBlock, localFile, planningFiles, syncTodos } from './todo.js'
 import { keepUpdated } from './updates.js'
 
@@ -18,6 +20,7 @@ const connection = path.join(app.getPath('userData'), 'connection.json')
 const saved = () => { try { return JSON.parse(readFileSync(connection, 'utf8')) } catch { return {} } }
 const save = change => writeFileSync(connection, JSON.stringify({ ...saved(), ...change }, null, 2), { mode: 0o600 })
 let server = process.env.DUSKBOARD_SERVER || saved().server
+chooseRoots(() => saved().folders)
 const here = path.dirname(fileURLToPath(import.meta.url))
 
 ipcMain.handle('set-server', (e, address) => {
@@ -152,15 +155,13 @@ ipcMain.handle('claim-planning-block', async (e, dir, file) => {
   return message
 })
 setInterval(async () => {
-  if (!server || !win || win.isDestroyed() || syncing) return
+  if (!server || !win || win.isDestroyed() || syncing || updating) return
   syncing = true
   try {
     const address = server
     const [session] = await win.webContents.session.cookies.get({ url: address, name: 'duskboard' })
     if (!session) { stamp = ''; return }
-    const dirs = new Map()
-    for (const [name, dir] of localRepos()) dirs.set(dir, [...dirs.get(dir) ?? [], name])
-    const repos = [...dirs].map(([dir, names]) => ({ path: dir, names }))
+    const repos = localClones()
     const up = new URL('/up', address)
     const response = await fetch(up, { signal: AbortSignal.timeout(10000), redirect: 'manual',
       headers: { cookie: `duskboard=${session.value}` } })
@@ -184,6 +185,76 @@ setInterval(async () => {
     showSyncErrors([error.message])
   } finally { syncing = false }
 }, 10e3).unref()
+
+// The Repos page (src/Repos.tsx): where each clone on this computer stands against its remote. Nothing of it goes to the
+// server. Checks and updates take turns, since two of them in one clone would trip over Git's locks.
+let turn = Promise.resolve()
+const inTurn = job => turn = turn.then(job, job)
+let checking = 0
+let updating = false
+const repoStatus = async () => ({ folders: roots(), fixed: !!process.env.DUSKBOARD_REPOS,
+  background: saved().checkRepos !== false, checking: checking > 0, repos: await repoStatuses() })
+async function showRepos() {
+  const status = await repoStatus()
+  if (win && !win.isDestroyed() && server && win.webContents.getURL().startsWith(new URL(server).origin + '/'))
+    win.webContents.send('repo-status', status)
+}
+async function checkRepos(age) {
+  checking++
+  try { return await inTurn(() => fetchRepos(age)) } finally { checking-- }
+}
+// Once an hour for each clone, unless turned off on the page. Looking every ten minutes catches up after a night asleep.
+async function checkInBackground() {
+  if (!server || checking || updating || saved().checkRepos === false) return
+  try { if (await checkRepos(3600e3)) await showRepos() } catch (error) { console.error('Could not check the repos:', error.message) }
+}
+setTimeout(checkInBackground, 20e3).unref()
+setInterval(checkInBackground, 600e3).unref()
+
+// Files move under the planning-file sync while a clone updates, so it waits.
+const update = clones => inTurn(async () => {
+  updating = true
+  try {
+    while (syncing) await delay(50)
+    return await updateRepos(clones)
+  } finally { updating = false }
+})
+// The page comes from the server, so it only names clones and folders this computer already has. cloneRepo checks ids.
+const repoActions = {
+  check: async () => { await checkRepos(0) },
+  update: async paths => {
+    const { updated, failures } = await update(localClones().filter(clone => Array.isArray(paths) && paths.includes(clone.path)))
+    return { message: updated ? `Updated ${updated === 1 ? '1 repo' : updated + ' repos'}` : undefined, failures }
+  },
+  clone: async id => {
+    if (typeof id !== 'string') throw new Error('Choose a repo to clone.')
+    try { return { message: 'Cloned into ' + await cloneRepo(id) } } catch (error) { return { failures: { [id]: error.message } } }
+  },
+  open: async dir => {
+    const clone = localClones().find(clone => clone.path === dir)
+    const error = clone && await shell.openPath(clone.path)
+    if (error) return { message: error }
+  },
+  'add-folder': async () => {
+    const { filePaths: [folder] } = await dialog.showOpenDialog(win, { title: 'Folder that holds your repositories', properties: ['openDirectory'] })
+    if (!folder || roots().includes(folder)) return
+    if (existsSync(path.join(folder, '.git'))) return { message: `${path.basename(folder)} is a repository itself. Choose the folder that holds it.` }
+    save({ folders: [...roots(), folder] })
+  },
+  'remove-folder': async folder => {
+    const rest = roots().filter(other => other !== folder)
+    if (rest.length) save({ folders: rest })
+  },
+  background: async on => { if (typeof on === 'boolean') save({ checkRepos: on }) },
+}
+ipcMain.handle('repo-status', e => { fromBoard(e); return repoStatus() })
+ipcMain.handle('repo-action', async (e, action, value) => {
+  fromBoard(e)
+  if (!Object.hasOwn(repoActions, action)) throw new Error('Update the desktop app to do that.')
+  if (action.endsWith('-folder') && process.env.DUSKBOARD_REPOS) throw new Error('DUSKBOARD_REPOS sets the folders.')
+  const result = await repoActions[action](value)
+  return { failures: {}, ...result, status: await repoStatus() }
+})
 
 // Board pages from before claims show only the errors, so each claim is listed there too, saying how else to settle it.
 function showSyncErrors(errors) {

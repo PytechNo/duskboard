@@ -1,4 +1,5 @@
 import { test, expect, _electron } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -14,10 +15,10 @@ import { serve } from './serve'
 
 // The desktop app is a window on the server. With a password it signs in first; after that it opens signed in.
 // Each app and MCP session uses the test's settings and repositories.
-async function launch(dir: string, server: string, password?: string) {
+async function launch(dir: string, server: string, password?: string, env: Record<string, string> = {}) {
   const app = await _electron.launch({ args: ['.', '--user-data-dir=' + join(dir, 'app')], env: { ...process.env,
     HOME: dir, DUSKBOARD_SERVER: server, CODEX_HOME: join(dir, 'codex'), CLAUDE_CONFIG_DIR: join(dir, 'claude-code'),
-    APPDATA: join(dir, 'appdata'), DUSKBOARD_REPOS: join(dir, 'repos') } })
+    APPDATA: join(dir, 'appdata'), DUSKBOARD_REPOS: join(dir, 'repos'), ...env } })
   const page = await app.firstWindow()
   if (password) {
     await page.getByLabel('Name').fill('tester')
@@ -364,5 +365,90 @@ test('choosing local planning files gives a repo its own, which Git ignores, and
       .toEqual(expect.objectContaining({ status: 'Done' }))
     await expect.poll(() => readFile(tracked, 'utf8'), { timeout: 15_000 }).toMatch(/Status: Done/)
     await expect(page.getByText(/Planning file sync needs attention/)).toHaveCount(0)
+  } finally { await app.close() }
+})
+
+test('the Repos page updates what is behind, clones what is missing and looks in the folders chosen', async () => {
+  test.setTimeout(60_000)
+  const { dir, server, password } = await setup()
+  const [repos, more, remotes, other] = ['repos', 'more', 'remotes', 'other'].map(name => join(dir, name))
+  for (const folder of [repos, more, remotes, other]) await mkdir(folder)
+  // example.test stands for a folder of bare repositories, without this computer's own Git settings.
+  const config = join(dir, 'gitconfig')
+  await writeFile(config, '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n' +
+    `[url "${remotes.replaceAll('\\', '/')}/"]\n\tinsteadOf = https://example.test/me/\n`)
+  const env = { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: { ...process.env, ...env }, stdio: 'pipe' })
+  const push = async (name: string, file: string) => {
+    await writeFile(join(other, name, file), file)
+    git(join(other, name), 'add', '.')
+    git(join(other, name), 'commit', '--quiet', '-m', file)
+    git(join(other, name), 'push', '--quiet', 'origin', 'HEAD:main')
+  }
+  for (const [name, home] of [['app', repos], ['site', repos], ['away', undefined], ['extra', more]] as const) {
+    git(remotes, 'init', '--quiet', '--bare', name)
+    git(other, 'clone', '--quiet', 'https://example.test/me/' + name)
+    await push(name, 'first.txt')
+    if (home) git(home, 'clone', '--quiet', 'https://example.test/me/' + name)
+  }
+  await push('app', 'second.txt')
+  await push('site', 'second.txt')
+  await writeFile(join(repos, 'site', 'first.txt'), 'my edit')
+  await fetch(server.url + '/agent', { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + server.cli('add-token', 'tester') },
+    body: JSON.stringify({ tool: 'create_task', args: { title: 'Work elsewhere', repos: ['example.test/me/away'] } }) })
+  const saved = join(dir, 'app', 'connection.json')
+  await mkdir(dirname(saved))
+  await writeFile(saved, JSON.stringify({ folders: [repos] }))
+
+  const { app, page } = await launch(dir, server.url, password, { ...env, DUSKBOARD_REPOS: '' })
+  try {
+    await page.getByRole('button', { name: 'Repos', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Repos', exact: true })).toBeVisible()
+    // Never asked yet: the page doesn't say they are up to date.
+    await expect(page.getByRole('region', { name: 'Not checked' }).getByText('app', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Up to date' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Check now' }).click()
+    const behind = page.getByRole('region', { name: 'Behind' })
+    await expect(behind.getByText('1 commit behind', { exact: true })).toBeVisible()
+    await expect(behind.getByText('1 commit behind · 1 uncommitted change')).toBeVisible()
+    await expect(behind.getByRole('button', { name: 'Update app' })).toBeVisible()
+    await expect(behind.getByRole('button', { name: 'Update site' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Update all (1)' }).click()
+    await expect(page.getByText('Updated 1 repo')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Up to date' }).getByText('app', { exact: true })).toBeVisible()
+    expect(await readFile(join(repos, 'app', 'second.txt'), 'utf8')).toBe('second.txt')
+    expect(await readFile(join(repos, 'site', 'first.txt'), 'utf8')).toBe('my edit')
+
+    const missing = page.getByRole('region', { name: 'Not on this computer' })
+    await expect(missing.getByText('1 unfinished task')).toBeVisible()
+    await missing.getByRole('button', { name: 'Clone away' }).click()
+    await expect(page.getByRole('region', { name: 'Up to date' }).getByText('away', { exact: true })).toBeVisible()
+    await expect(missing).toHaveCount(0)
+    expect(await readFile(join(repos, 'away', 'first.txt'), 'utf8')).toBe('first.txt')
+
+    // A repository can't be a folder of repositories. A real one is saved, and AI sessions look in it too.
+    const choose = (folder: string) => app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as unknown as typeof dialog.showOpenDialog
+    }, folder)
+    await page.getByRole('button', { name: 'Folders' }).click()
+    const folders = page.getByRole('dialog', { name: 'Repo folders' })
+    await choose(join(repos, 'app'))
+    await folders.getByRole('button', { name: 'Add a folder' }).click()
+    await expect(page.getByText(/app is a repository itself/)).toBeVisible()
+    await choose(more)
+    await folders.getByRole('button', { name: 'Add a folder' }).click()
+    await expect(folders.getByRole('button', { name: 'Stop looking in ' + more })).toBeVisible()
+    await folders.getByRole('checkbox', { name: 'Check for new commits every hour' }).click()
+    await expect(folders.getByRole('checkbox')).not.toBeChecked()
+    expect(JSON.parse(await readFile(saved, 'utf8'))).toEqual({ folders: [repos, more], checkRepos: false })
+    await folders.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('region', { name: 'Not checked' }).getByText('extra', { exact: true })).toBeVisible()
+    const client = new Client({ name: 'test', version: '1' })
+    try {
+      await client.connect(new StdioClientTransport({ command: 'node', args: [join(process.cwd(), 'electron', 'mcp.js')], cwd: dir,
+        env: { ...process.env, DUSKBOARD_SERVER: '', DUSKBOARD_TOKEN: '', DUSKBOARD_CONNECTION: saved, DUSKBOARD_REPOS: '' } as Record<string, string> }))
+      expect(client.getInstructions()).toContain(`${repos}, ${more}`)
+    } finally { await client.close() }
   } finally { await app.close() }
 })

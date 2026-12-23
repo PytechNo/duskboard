@@ -56,6 +56,30 @@ manager saves the file.
 While you're signed in and the app is open, it syncs each opted-in repository's planning block on this computer: see
 [Keeping repos in step with the board](#keeping-repos-in-step-with-the-board).
 
+## Repos on this computer
+
+**Repos**, in the desktop app's sidebar, shows where each repository on this computer stands against its remote, so you
+don't start work, or an AI session, on an old copy. The number beside it counts the ones that are behind.
+
+- **Behind** repos have new commits on their remote. **Update** adds them, and **Update all** does it for every repo that
+  can move forward by itself: one with no uncommitted changes, no commits of its own and nothing in progress. The others
+  say what stands in the way, and stay as they are until you sort that out. Duskboard never merges, rebases, stashes or
+  pushes. An update runs the repo's own Git hooks, as `git pull` does.
+- **Not on this computer** lists the repos your unfinished tasks name that no folder here holds. **Clone** gets one, over
+  SSH if that's how your other repos on the same host are cloned.
+- **Unfinished work** has uncommitted changes, commits you haven't pushed, or a branch that isn't linked to one on the
+  remote. That work may be only on this computer.
+- **Not checked** repos have no answer from their remote in the last day, with the reason when there is one. Duskboard
+  doesn't call a repo up to date without asking.
+
+While it's open, the desktop app asks each remote for new commits every hour, and **Check now** asks right away. A check
+is a `git fetch`: it changes no files and no branches. It uses the sign-in Git has saved and never opens a sign-in
+window, so sign in with Git once for a repo that says it can't. **Clone** may open one.
+
+**Folders** chooses where Duskboard looks for repos, by default `Documents/GitHub` in your home folder, and turns the
+hourly check off. Planning files and AI assistants use the same folders. When `DUSKBOARD_REPOS` is set, it comes first and
+the page can't change the folders. What this page shows stays on this computer: the server never gets it.
+
 ## AI assistants (MCP)
 
 `electron/mcp.js` is an MCP server. It lets Codex, Claude and other MCP clients list, create, update, close and delete
@@ -130,8 +154,9 @@ A repository is named by its git remote, lowercased, without the scheme, credent
 everyone, whatever its folder is called. A repo without a remote goes by its folder name. Every result maps each repo it
 mentions to its local folder and the Markdown files at its top level (`TODO.md`, `PLAN.md` and so on), plus the
 clone's own `.duskboard/TODO.md` when it has one, so a session knows where to read. `mcp.js` finds them in the session's own repository, worktrees included, and in the folders inside
-`Documents/GitHub` in your home folder, where a linked worktree is left out so the main checkout keeps the repo's id. Set `DUSKBOARD_REPOS` to look in other folders instead, several joined like
-`PATH`. A repo it can't find is marked missing.
+`Documents/GitHub` in your home folder, where a linked worktree is left out so the main checkout keeps the repo's id. To
+look in other folders instead, choose them under **Repos → Folders** in the desktop app, or set `DUSKBOARD_REPOS`,
+several joined like `PATH`. A repo it can't find is marked missing.
 
 ## Keeping repos in step with the board
 

@@ -2,20 +2,22 @@ import { useRef, useState, type ComponentType } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
-  ArrowDownUp, CalendarDays, CalendarRange, Check, ChevronsUpDown, CircleAlert, CircleCheck, Columns3, Ellipsis,
+  ArrowDownUp, CalendarDays, CalendarRange, Check, ChevronsUpDown, CircleAlert, CircleCheck, Columns3, Ellipsis, FolderGit2,
   LayoutGrid, List, ListFilter, PanelLeft, Pencil, Plus, Search, Settings, SlidersHorizontal, Sun, X,
 } from 'lucide-react'
 import {
   dateFilters, groups, inScope, noFilters, orders, priorities, scopes, statuses,
   type Filters, type Group, type Order, type Plan, type Profile, type Project, type Scope, type View,
 } from './model'
+import { reposScope } from './Repos'
 import { Choice, PriorityLabel, ProjectIcon, StatusIcon } from './ui'
 import { Landscape } from './Landscape'
 import { Logotype } from './Logotype'
 
 const navIcons = [LayoutGrid, Sun, CalendarRange, CircleAlert, CircleCheck]
-export function Sidebar({ plan, today, scope, select, editProject, profiles, profile, switchProfile, editProfile, settings, toggle }: {
+export function Sidebar({ plan, today, scope, select, reposBehind, editProject, profiles, profile, switchProfile, editProfile, settings, toggle }: {
   plan: Plan; today: string; scope: string; select: (scope: string) => void
+  reposBehind?: number // only where there is a Repos page
   editProject: (project?: Project) => void; profiles: Profile[]; profile: Profile
   switchProfile: (id: string) => void; editProfile: (profile?: Profile) => void; settings: () => void; toggle: () => void
 }) {
@@ -55,6 +57,10 @@ export function Sidebar({ plan, today, scope, select, editProject, profiles, pro
           <span className={'nav-count end' + (key === 'Overdue' && count(key) ? ' late' : '')}>{count(key)}</span>
         </button>
       })}
+      {reposBehind !== undefined && <button className="nav-item" aria-current={scope === reposScope ? 'page' : undefined} onClick={() => select(reposScope)}>
+        <FolderGit2 size={18} />{reposScope}
+        {reposBehind > 0 && <span className="nav-count end" title={`${reposBehind} behind on this computer`}>{reposBehind}</span>}
+      </button>}
       <div className="projects-head">
         <h2>Projects</h2>
         <button className="icon-btn" aria-label="New project" title="New project" onClick={() => editProject()}><Plus size={17} /></button>

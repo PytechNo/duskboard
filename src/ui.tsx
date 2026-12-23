@@ -11,6 +11,7 @@ import {
   carriedOver, localDate, monthGrid, monthName, monthStart, offset, overdue, shortDate,
   type Group, type Priority, type Project, type Status, type Task,
 } from './model'
+import type { RepoAction, RepoResult, RepoStatus } from './clones'
 
 export const projectIcons = {
   box: Box, bag: ShoppingBag, game: Gamepad2, phone: Phone, clock: Clock3, wrench: Wrench,
@@ -34,9 +35,14 @@ declare global {
     connectAI: (token: string) => Promise<AIConnection | undefined>
     aiStatus?: () => Promise<AssistantStatus>
     aiUpdate?: (id: AssistantId | 'other' | 'cloud' | 'background', enable: boolean, token?: string) => Promise<AssistantStatus>
+    repoStatus?: () => Promise<RepoStatus>
+    repoAction?: (action: RepoAction, value?: string | string[] | boolean) => Promise<RepoResult>
+    onRepoStatus?: (callback: (status: RepoStatus) => void) => () => void
     onUpdateReady?: (callback: (update: { version: string }) => void) => () => void
     restartToUpdate?: () => Promise<void> } }
 }
+// Electron puts the name of the call before the desktop app's own message.
+export const desktopError = (error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 // A planning block with tasks that aren't on this board. message: the same text the desktop also lists as an error.
 export type PlanningClaim = { path: string; file: string; message: string }
 export type AssistantId = 'codex' | 'code' | 'desktop'

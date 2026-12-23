@@ -8,7 +8,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { dayKey, onBoard } from '../src/model.ts'
 import { blockOwner, claimTodo, parseTodo, syncTodo, validBoard } from '../src/todo.ts'
-import { gitDirs } from './repos.js'
+import { gitDirs, gitPath } from './repos.js'
 
 // Use the spelling on disk for Git and atomic replacements, even on case-insensitive filesystems.
 export const planningFiles = dir => readdirSync(dir).filter(name => /^(todo|plan)\.md$/i.test(name))
@@ -24,8 +24,9 @@ async function checkIndex(dir, name) {
   const git = path.join(dir, '.git')
   if (!existsSync(path.join(git, 'index')) && !statSync(git, { throwIfNoEntry: false })?.isFile()) return
   // Without Git installed, rely on parseTodo's conflict-marker check rather than stopping every repo's sync.
-  const { stdout } = await run('git', ['ls-files', '--unmerged', '--', name],
-    { cwd: dir, windowsHide: true, timeout: 5000 }).catch(error => { if (error.code === 'ENOENT') return {}; throw error })
+  const command = gitPath()
+  if (!command) return
+  const { stdout } = await run(command, ['ls-files', '--unmerged', '--', name], { cwd: dir, windowsHide: true, timeout: 5000 })
   if (stdout) throw new Error(`Resolve the Git conflict in ${name} and stage the resolution to resume sync.`)
 }
 
@@ -34,10 +35,12 @@ async function checkIndex(dir, name) {
 const operations = [['MERGE_HEAD', 'merge'], ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'],
   ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['sequencer', 'cherry-pick or revert'], ['BISECT_LOG', 'bisect']]
 
+export const operationIn = git => operations.find(([file]) => existsSync(path.join(git.dir, file)))?.[1]
+
 // A failure, so the desktop app and the MCP server retry, and sync resumes by itself once Git is done.
 function checkOperation(git) {
-  const operation = git && operations.find(([file]) => existsSync(path.join(git.dir, file)))
-  if (operation) throw new Error(`Sync is paused until the ${operation[1]} in progress finishes.`)
+  const operation = git && operationIn(git)
+  if (operation) throw new Error(`Sync is paused until the ${operation} in progress finishes.`)
 }
 
 // Calls Duskboard's server with an AI token or the desktop window's sign-in.

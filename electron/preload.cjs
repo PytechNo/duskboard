@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 // The board itself comes from the server; the desktop app adds dragging tasks out as Markdown files, asking for the
-// server's address, connecting the AI assistants on this computer, and restarting into an update it has downloaded.
+// server's address, connecting the AI assistants on this computer, looking after its repositories, and restarting into
+// an update it has downloaded.
 contextBridge.exposeInMainWorld('duskboard', {
   dragTask: (task, project) => ipcRenderer.send('drag-task', { task, project }),
   setServer: address => ipcRenderer.invoke('set-server', address),
@@ -20,6 +21,14 @@ contextBridge.exposeInMainWorld('duskboard', {
   connectAI: token => ipcRenderer.invoke('connect-ai', token),
   aiStatus: () => ipcRenderer.invoke('ai-status'),
   aiUpdate: (id, enable, token) => ipcRenderer.invoke('ai-update', id, enable, token),
+  // The Repos page: where each clone on this computer stands, and what to do about it (electron/main.js).
+  repoStatus: () => ipcRenderer.invoke('repo-status'),
+  repoAction: (action, value) => ipcRenderer.invoke('repo-action', action, value),
+  onRepoStatus: callback => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('repo-status', listener)
+    return () => ipcRenderer.removeListener('repo-status', listener)
+  },
   // Calls back with { version } once a new version has downloaded, at once if it already has (electron/updates.js).
   onUpdateReady: callback => {
     const listener = (_event, update) => callback(update)

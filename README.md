@@ -111,7 +111,11 @@ Download it from the [latest release](https://github.com/PytechNo/duskboard/rele
 - **Linux:** `Duskboard-x86_64.AppImage`. Make it executable, then run it.
 
 It asks for your server's address once. It looks for repos in `Documents/GitHub` in your home folder. To look
-elsewhere, set `DUSKBOARD_REPOS` to one or more folders, joined like `PATH`.
+elsewhere, choose other folders under **Repos → Folders**, or set `DUSKBOARD_REPOS` to one or more, joined like `PATH`.
+
+**Repos** in its sidebar shows which of your clones are behind their remote, hold work you haven't pushed, or aren't on
+this computer yet. **Update all** catches up the ones that can move forward without touching your work. See
+[Repos on this computer](docs/guide.md#repos-on-this-computer).
 
 **Updates.** The board comes from your server, so updating the server updates the board in the app too. The app
 around it updates itself. It checks for a new version when it opens and every four hours, and downloads it in the
