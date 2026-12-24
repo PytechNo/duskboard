@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import {
   DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
@@ -113,6 +113,10 @@ function Column({ section, active }: { section: Section; active?: Task }) {
   </section>
 }
 
+// A mouse drags after a few pixels, so clicks still work, and a finger after a short hold, so scrolling does.
+const useDragSensors = () => useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+  useSensor(TouchSensor, { activationConstraint: { delay: 260, tolerance: 7 } }))
+
 const collision: CollisionDetection = args => {
   const hits = pointerWithin(args)
   const card = hits.find(hit => String(hit.id).startsWith('task:'))
@@ -144,8 +148,7 @@ export function Board({ sections, query }: { sections: Section[]; query: string 
     const first = Array.from(columns).find(column => column.querySelector('.card'))
     container.scrollLeft = first ? first.offsetLeft - columns[0].offsetLeft : 0
   }, [query, order])
-  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 260, tolerance: 7 } }))
+  const sensors = useDragSensors()
   return <DndContext sensors={sensors} collisionDetection={collision}
     onDragStart={e => setActive(tasks.find(t => t.id === e.active.id))}
     onDragCancel={() => setActive(undefined)}
@@ -203,8 +206,22 @@ function CalendarTask({ task }: { task: Task }) {
   </button>
 }
 
+// A calendar task that drags onto another day. Done tasks stay put: they may show on the day they were completed.
+function CalendarDrag({ task }: { task: Task }) {
+  const { listeners, setNodeRef, isDragging } = useDraggable({ id: task.id, disabled: task.status === 'Done' })
+  return <div ref={setNodeRef} {...listeners} className={'cal-drag' + (isDragging ? ' dragging' : '')}><CalendarTask task={task} /></div>
+}
+
+function Day({ date, outside, children }: { date: string; outside: boolean; children: ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: date })
+  return <div ref={setNodeRef} className={'day' + (outside ? ' outside' : '') + (isOver ? ' over' : '')}>{children}</div>
+}
+
 export function CalendarView({ visible, month, change }: { visible: Task[]; month: string; change: (m: string) => void }) {
-  const { today, add, projects } = useContext(TaskContext)
+  const { today, tasks, add, projects, reorder } = useContext(TaskContext)
+  const [dragging, setDragging] = useState('')
+  const active = tasks.find(t => t.id === dragging)
+  const sensors = useDragSensors()
   const unscheduled = visible.filter(t => !calendarDate(t))
   const [expanded, setExpanded] = useState(false)
   const [selected, setSelected] = useState(month)
@@ -221,40 +238,50 @@ export function CalendarView({ visible, month, change }: { visible: Task[]; mont
     {tasksFor(date).map(t => <CalendarTask key={t.id} task={t} />)}
     {!tasksFor(date).length && <p>No tasks scheduled</p>}
   </div>
-  return <div className="calendar-scroll">
-    <div className="calendar-top">
-      <div className="month-bar"><MonthButtons month={month} change={change} /></div>
-      <button className="btn" onClick={() => { setSelected(today); change(today) }}>Today</button>
-    </div>
-    <div className="calendar-wrap">
-      <div className="calendar">
-        {weekdays.map(day => <div className="weekday" key={day}>{day}</div>)}
-        {monthGrid(month).map(date => {
-          const appointments = tasksFor(date)
-          return <div key={date} className={'day' + (monthStart(date) !== monthStart(month) ? ' outside' : '')}>
-            <button className={'day-number' + (date === today ? ' current' : '')} onClick={() => add(undefined, date)} aria-label={'Add task on ' + date}>
-              <span>{localDate(date).getDate()}</span><Plus size={15} />
-            </button>
-            {appointments.slice(0, 3).map(t => <CalendarTask key={t.id} task={t} />)}
-            {appointments.length > 3 && <button className="more-tasks" onClick={() => setShowDay(date)}>+{appointments.length - 3} more</button>}
-            <button className={'mobile-day' + (date === today ? ' current' : '')} aria-label={'Show ' + date}
-              aria-pressed={agendaDay === date} onClick={() => { setSelected(date); change(date) }}>
-              {localDate(date).getDate()}
-              <span>{appointments.slice(0, 3).map(t => <i key={t.id} className={projects.find(p => p.id === t.project)!.color} />)}</span>
-            </button>
-          </div>
-        })}
+  return <DndContext sensors={sensors} collisionDetection={pointerWithin}
+    onDragStart={e => setDragging(String(e.active.id))}
+    onDragCancel={() => setDragging('')}
+    onDragEnd={({ over }) => {
+      setDragging('')
+      if (!active || !over || active.date === over.id) return
+      reorder(tasks.map(t => t === active ? { ...t, date: String(over.id) } : t))
+    }}>
+    <div className="calendar-scroll">
+      <div className="calendar-top">
+        <div className="month-bar"><MonthButtons month={month} change={change} /></div>
+        <button className="btn" onClick={() => { setSelected(today); change(today) }}>Today</button>
       </div>
+      <div className="calendar-wrap">
+        <div className="calendar">
+          {weekdays.map(day => <div className="weekday" key={day}>{day}</div>)}
+          {monthGrid(month).map(date => {
+            const appointments = tasksFor(date)
+            return <Day key={date} date={date} outside={monthStart(date) !== monthStart(month)}>
+              <button className={'day-number' + (date === today ? ' current' : '')} onClick={() => add(undefined, date)} aria-label={'Add task on ' + date}>
+                <span>{localDate(date).getDate()}</span><Plus size={15} />
+              </button>
+              {appointments.slice(0, 3).map(t => <CalendarDrag key={t.id} task={t} />)}
+              {appointments.length > 3 && <button className="more-tasks" onClick={() => setShowDay(date)}>+{appointments.length - 3} more</button>}
+              <button className={'mobile-day' + (date === today ? ' current' : '')} aria-label={'Show ' + date}
+                aria-pressed={agendaDay === date} onClick={() => { setSelected(date); change(date) }}>
+                {localDate(date).getDate()}
+                <span>{appointments.slice(0, 3).map(t => <i key={t.id} className={projects.find(p => p.id === t.project)!.color} />)}</span>
+              </button>
+            </Day>
+          })}
+        </div>
+      </div>
+      <div className="mobile-agenda">{agenda(agendaDay)}</div>
+      {showDay && <Modal title="Scheduled tasks" close={() => setShowDay('')} className="small-dialog">
+        <div className="dialog-body">{agenda(showDay)}</div>
+      </Modal>}
+      {!!unscheduled.length && <>
+        <button className="unscheduled" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}No date ({unscheduled.length})
+        </button>
+        {expanded && <div className="cal-unscheduled">{unscheduled.map(t => <CalendarDrag key={t.id} task={t} />)}</div>}
+      </>}
     </div>
-    <div className="mobile-agenda">{agenda(agendaDay)}</div>
-    {showDay && <Modal title="Scheduled tasks" close={() => setShowDay('')} className="small-dialog">
-      <div className="dialog-body">{agenda(showDay)}</div>
-    </Modal>}
-    {!!unscheduled.length && <>
-      <button className="unscheduled" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}No date ({unscheduled.length})
-      </button>
-      {expanded && <div className="cal-unscheduled">{unscheduled.map(t => <CalendarTask key={t.id} task={t} />)}</div>}
-    </>}
-  </div>
+    <DragOverlay dropAnimation={null}>{active && <div className="cal-ghost"><CalendarTask task={active} /></div>}</DragOverlay>
+  </DndContext>
 }

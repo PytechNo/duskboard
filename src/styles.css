@@ -298,6 +298,7 @@ svg:is(.purple,.orange,.blue,.pink,.teal,.indigo,.green,.gray) { color: var(--in
 .weekday { font-size: 13px; color: #515261; text-align: center; background: #f2f2f7; padding: 9px 0; font-weight: 550; }
 .day { min-height: max(95px, 11vh); background: white; padding: 6px; }
 .day.outside { background: #fcfcfd; color: #9697a2; }
+.day.over { background: #efecff; }
 .day-number { width: 100%; justify-content: space-between; padding-right: 4px; font-size: 13px; }
 .day-number span { width: 24px; height: 24px; display: grid; place-items: center; }
 .day-number svg { opacity: 0; }
@@ -311,8 +312,11 @@ svg:is(.purple,.orange,.blue,.pink,.teal,.indigo,.green,.gray) { color: var(--in
 }
 .cal-task.done span { color: #696978; }
 .cal-task:hover { outline: 1px solid var(--ink); }
-.day .cal-task span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.day, .cal-ghost) .cal-task span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .day .cal-task { padding: 4px 6px; }
+.cal-drag { user-select: none; }
+.cal-drag.dragging { opacity: .38; }
+.cal-ghost .cal-task { cursor: grabbing; box-shadow: 0 2px 8px #2322411a; outline: 1px solid var(--ink); }
 .more-tasks { font-size: 12px; color: var(--active); margin: 6px; }
 .more-tasks:hover { text-decoration: underline; }
 .mobile-agenda, .mobile-day { display: none; }

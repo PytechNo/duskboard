@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 
@@ -201,6 +201,50 @@ test('a busy day can be expanded and edited', async ({ page }) => {
   await page.getByLabel('Task name').fill('Follow up')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Follow up' })).toBeVisible()
+})
+
+test('calendar tasks drag to another day and keep their kind of date, while done tasks stay', async ({ page }) => {
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click()
+  const day = (date: string) => page.locator('.day').filter({ has: page.getByRole('button', { name: 'Add task on ' + date, exact: true }) })
+  const drag = async (source: Locator, date: string) => {
+    await source.scrollIntoViewIfNeeded()
+    const from = (await source.boundingBox())!
+    const to = (await day(date).boundingBox())!
+    await page.mouse.move(from.x + 20, from.y + 8)
+    await page.mouse.down()
+    await page.mouse.move(to.x + 40, to.y + 60, { steps: 12 })
+    await page.mouse.up()
+    // Past the 50 ms in which dnd-kit swallows clicks after a drop.
+    await page.clock.runFor(100)
+  }
+  await drag(day('2026-12-12').getByRole('button', { name: first }), '2026-12-16')
+  await expect(day('2026-12-16').getByRole('button', { name: first })).toHaveAttribute('title', /Planned/)
+  await expect(day('2026-12-12').getByRole('button', { name: first })).toHaveCount(0)
+  await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await expect(day('2026-12-12').getByRole('button', { name: first })).toBeVisible()
+
+  // The number port's deadline stays a deadline, and the new day is saved.
+  const port = 'Confirm the VoIP number port'
+  await drag(page.locator('.day').getByRole('button', { name: port }), '2026-12-22')
+  await page.reload()
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click()
+  await expect(day('2026-12-22').getByRole('button', { name: port })).toHaveAttribute('title', /Deadline/)
+
+  // A click still opens the task, and a done task doesn't move.
+  await day('2026-12-22').getByRole('button', { name: port }).click()
+  await expect(page.getByLabel('Task name')).toHaveValue(port)
+  await page.keyboard.press('Escape')
+  const done = 'Rename FixIt to Garagist'
+  await drag(day('2026-12-04').getByRole('button', { name: done }), '2026-12-09')
+  await expect(day('2026-12-04').getByRole('button', { name: done })).toBeVisible()
+  await expect(day('2026-12-09').getByRole('button', { name: done })).toHaveCount(0)
+
+  // A task without a date gets one.
+  await page.getByRole('button', { name: /^No date/ }).click()
+  const undated = 'Test a variable product family'
+  await drag(page.locator('.cal-unscheduled').getByRole('button', { name: undated }), '2026-12-29')
+  await expect(day('2026-12-29').getByRole('button', { name: undated })).toBeVisible()
+  await expect(page.locator('.cal-unscheduled').getByRole('button', { name: undated })).toHaveCount(0)
 })
 
 test('narrow board brings a matching column into view', async ({ page }) => {

@@ -16,6 +16,8 @@ How the board works day to day. To install it, see the [README](../README.md).
   the **+** by Projects to add a project.
 - Drag cards between columns, or use the **…** menu to change status. **Group by** changes what dragging does: moving a
   card between project columns reassigns it. Choose **Sort by → Manual** to reorder cards within a column.
+- In the calendar, drag a task to another day to change its date. It stays a **Deadline** or **Planned** task. Tasks under
+  **No date** can be dragged onto a day too.
 - Press **/** to search task titles, projects, notes and checklist items within the current view. **Filter** combines
   project, priority, status and date. Select **All tasks** to clear the search and filters across projects.
 - **Repos** lists the repositories a task concerns by id, separated by commas (for example
